@@ -290,11 +290,12 @@ func TestLoadWithOptions(t *testing.T) {
 	host.waitFor("hello", nil)
 	guest.waitFor("hello", nil)
 	host.send(map[string]any{"t": "load", "mediaId": 2, "audioIdx": 1, "subKey": ""})
+	// load sends each client its source before the new state.
+	guest.waitFor("source", func(m map[string]any) bool { return srcOf(m)["audioIdx"] == 1.0 })
 	guest.waitFor("state", func(m map[string]any) bool {
 		st := state(m)
 		return st["mediaId"] == 2.0 && st["audioIdx"] == 1.0 && st["subKey"] == ""
 	})
-	guest.waitFor("source", func(m map[string]any) bool { return srcOf(m)["audioIdx"] == 1.0 })
 	// Invalid options fall back to defaults.
 	host.send(map[string]any{"t": "load", "mediaId": 2, "audioIdx": 7, "subKey": "nope"})
 	guest.waitFor("state", func(m map[string]any) bool {
