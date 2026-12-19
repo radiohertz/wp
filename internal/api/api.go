@@ -63,6 +63,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/me", s.me)
 	mux.HandleFunc("GET /api/join/{token}", s.joinInfo)
+	mux.HandleFunc("GET /api/join/{token}/poster", s.joinPoster)
 	mux.HandleFunc("POST /api/join/{token}", s.join)
 
 	mux.Handle("GET /api/library", sess(h(s.library)))
@@ -174,8 +175,30 @@ func (s *Server) joinInfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"valid": false, "status": status})
 		return
 	}
+	var posterID int64
+	if id := s.Room.CurrentMediaID(); id != 0 && s.TMDB.Enabled() {
+		if m, err := s.St.MediaByID(r.Context(), id); err == nil && m.TMDB != nil && m.TMDB.PosterPath != "" {
+			posterID = id
+		}
+	}
 	writeJSON(w, 200, map[string]any{"valid": true, "status": status, "nowPlaying": title, "watching": watching,
-		"calls": s.LK != nil})
+		"calls": s.LK != nil, "poster": posterID != 0, "posterId": posterID})
+}
+
+// joinPoster serves the poster of the current movie to someone holding an
+// active invite link, before they have a session of their own.
+func (s *Server) joinPoster(w http.ResponseWriter, r *http.Request) {
+	l, err := s.St.LinkByHash(r.Context(), auth.HashToken(r.PathValue("token")))
+	if err != nil || l.Status(time.Now().UnixMilli()) != "active" {
+		http.NotFound(w, r)
+		return
+	}
+	id := s.Room.CurrentMediaID()
+	if id == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	s.serveTMDBImage(w, r, id, "w500", func(m *store.Metadata) string { return m.PosterPath })
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
@@ -475,16 +498,25 @@ func (s *Server) rawFile(w http.ResponseWriter, r *http.Request) {
 // ---------- tmdb images ----------
 
 func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
-	s.serveTMDBImage(w, r, "w500", func(m *store.Metadata) string { return m.PosterPath })
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.serveTMDBImage(w, r, id, "w500", func(m *store.Metadata) string { return m.PosterPath })
 }
 
 func (s *Server) backdrop(w http.ResponseWriter, r *http.Request) {
-	s.serveTMDBImage(w, r, "w1280", func(m *store.Metadata) string { return m.BackdropPath })
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.serveTMDBImage(w, r, id, "w1280", func(m *store.Metadata) string { return m.BackdropPath })
 }
 
-func (s *Server) serveTMDBImage(w http.ResponseWriter, r *http.Request, size string, pick func(*store.Metadata) string) {
-	id, ok := pathID(r)
-	if !ok || !s.TMDB.Enabled() {
+func (s *Server) serveTMDBImage(w http.ResponseWriter, r *http.Request, id int64, size string, pick func(*store.Metadata) string) {
+	if !s.TMDB.Enabled() {
 		http.NotFound(w, r)
 		return
 	}

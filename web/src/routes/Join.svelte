@@ -8,11 +8,12 @@
 
   let { token, onJoined }: { token: string; onJoined: (me: Me) => void } = $props();
 
-  type Info = { valid: boolean; status: string; nowPlaying?: string; watching?: number; calls?: boolean };
+  type Info = { valid: boolean; status: string; nowPlaying?: string; watching?: number; calls?: boolean; poster?: boolean; posterId?: number };
   let info = $state<Info | null>(null);
   let name = $state(localStorage.getItem('wp_name') ?? '');
   let error = $state('');
   let busy = $state(false);
+  let posterFailed = $state(false);
 
   const prefs = loadPrefs();
   let mic = $state(prefs.mic);
@@ -143,10 +144,20 @@
         <div class="intro">
           <span class="invited"><Icon name="snowflake" size={14} />You're invited</span>
           <h1>Movie night</h1>
-          <p class="muted">
-            {#if info.nowPlaying}Now playing <b>{info.nowPlaying}</b>{:else}The host hasn't picked a movie yet{/if}
-            · {info.watching ?? 0} {info.watching === 1 ? 'person is' : 'people are'} here
-          </p>
+          <div class="now">
+            {#if info.poster && info.posterId && !posterFailed && info.nowPlaying}
+              <img
+                class="poster"
+                src={`/api/join/${encodeURIComponent(token)}/poster?v=${info.posterId}`}
+                alt={info.nowPlaying}
+                onerror={() => (posterFailed = true)}
+              />
+            {/if}
+            <p class="muted">
+              {#if info.nowPlaying}Now playing <b>{info.nowPlaying}</b>{:else}The host hasn't picked a movie yet{/if}
+              · {info.watching ?? 0} {info.watching === 1 ? 'person is' : 'people are'} here
+            </p>
+          </div>
         </div>
         <div class="field">
           <label for="name">Your display name</label>
@@ -190,6 +201,8 @@
   h1 { font-size: 32px; line-height: 1.15; }
   .intro p { margin: 0; line-height: 1.5; }
   .intro b { color: var(--text); font-weight: 500; }
+  .now { display: flex; align-items: center; gap: 14px; }
+  .poster { width: 120px; flex: 0 0 120px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--radius); background: var(--surface-3); box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
   .big { height: 48px; font-size: 15px; }
   .dead { width: 100%; max-width: 440px; padding: 32px; display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center; }
   .dead h1 { font-size: 24px; }
