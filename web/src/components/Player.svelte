@@ -20,6 +20,8 @@
   let scrubMs = $state<number | null>(null);
   let volume = $state(Number(localStorage.getItem('wp_volume') ?? '1'));
   let muted = $state(false);
+  let captionsEl: HTMLDivElement | undefined = $state();
+  let controlsH = $state(0);
   let tick: ReturnType<typeof setInterval>;
   let lastReport = 0;
 
@@ -103,6 +105,7 @@
 
   // ----- the sync loop -----
   function syncTick() {
+    renderSubs();
     const v = video;
     if (!v || !loaded || !st.mediaId || !room.clock.ready || v.seeking) return;
     const target = targetNow();
@@ -180,16 +183,60 @@
   $effect(() => localStorage.setItem('wp_volume', String(volume)));
 
   // ----- subtitles -----
+  // Tracks stay hidden (so the browser parses and times the cues) and the
+  // active cues are drawn in our own layer anchored above the seek bar.
+  let activeSubTrack: TextTrack | null = null;
+  let renderedCues = '';
+
+  function renderSubs() {
+    const el = captionsEl;
+    if (!el) return;
+    const cues = activeSubTrack?.activeCues;
+    let sig = activeSubTrack ? `t:${activeSubTrack.label ?? ''}` : 'off';
+    if (cues) {
+      for (let i = 0; i < cues.length; i++) {
+        const c = cues[i] as VTTCue;
+        sig += `|${c.startTime}:${c.endTime}:${c.text}`;
+      }
+    }
+    if (sig === renderedCues) return;
+    renderedCues = sig;
+    el.replaceChildren();
+    if (!cues) return;
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i] as VTTCue;
+      const row = document.createElement('div');
+      row.className = 'sub-cue';
+      const text = document.createElement('span');
+      text.className = 'sub-cue-text';
+      if (typeof cue.getCueAsHTML === 'function') text.append(cue.getCueAsHTML());
+      else text.textContent = cue.text;
+      row.append(text);
+      el.append(row);
+    }
+  }
+
   $effect(() => {
     const v = video;
     const subs = src?.subtitles ?? [];
     const subKey = st.subKey ?? '';
     loaded; // re-apply after a source reload
     if (!v) return;
+    const onCue = () => renderSubs();
     const apply = () => {
+      let selected: TextTrack | null = null;
       for (let i = 0; i < v.textTracks.length; i++) {
-        v.textTracks[i].mode = subs[i] && subs[i].key === subKey ? 'showing' : 'disabled';
+        const on = !!subs[i] && subs[i].key === subKey;
+        v.textTracks[i].mode = on ? 'hidden' : 'disabled';
+        if (on) selected = v.textTracks[i];
       }
+      if (selected !== activeSubTrack) {
+        activeSubTrack?.removeEventListener('cuechange', onCue);
+        selected?.addEventListener('cuechange', onCue);
+        activeSubTrack = selected;
+        renderedCues = '';
+      }
+      renderSubs();
     };
     apply();
     v.textTracks.addEventListener('addtrack', apply);
@@ -197,8 +244,12 @@
     return () => {
       v.textTracks.removeEventListener('addtrack', apply);
       v.removeEventListener('loadedmetadata', apply);
+      activeSubTrack?.removeEventListener('cuechange', onCue);
+      activeSubTrack = null;
     };
   });
+
+  const captionsBottom = $derived((controlsH || 110) + 14);
 
   // ----- timeline -----
   function updateBuffered() {
@@ -281,18 +332,28 @@
     ontimeupdate={() => {
       currentMs = (video?.currentTime ?? 0) * 1000;
       updateBuffered();
+      renderSubs();
     }}
     onprogress={updateBuffered}
     onwaiting={() => (mediaWaiting = true)}
     onplaying={() => (mediaWaiting = false)}
     oncanplay={() => (mediaWaiting = false)}
-    onseeked={() => (mediaWaiting = false)}
+    onseeked={() => {
+      mediaWaiting = false;
+      renderSubs();
+    }}
     onclick={togglePlay}
   >
     {#each src?.subtitles ?? [] as s (s.key)}
       <track kind="subtitles" src={s.url} label={s.label} srclang={s.lang || undefined} />
     {/each}
   </video>
+
+  <div
+    class="captions"
+    bind:this={captionsEl}
+    style:bottom="{captionsBottom}px"
+  ></div>
 
   {#if !st.mediaId}
     <div class="overlay">
@@ -332,7 +393,7 @@
       {/if}
     </div>
 
-    <div class="controls">
+    <div class="controls" bind:clientHeight={controlsH}>
       <div class="timeline">
         <div class="track"></div>
         <div class="buffered" style:width="{duration ? Math.min(100, (bufferedMs / duration) * 100) : 0}%"></div>
@@ -409,10 +470,19 @@
 </div>
 
 <style>
-  .player { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-lg); overflow: hidden; background: #050507; outline: none; }
+  .player { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius-lg); overflow: hidden; background: #050507; outline: none; container-type: inline-size; }
   .player:fullscreen { border-radius: 0; aspect-ratio: auto; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
-  video::cue { background: rgba(0, 0, 0, 0.6); color: #fff; font-family: var(--font); }
+  .captions {
+    position: absolute; left: 5%; right: 5%; display: flex; flex-direction: column; align-items: center; gap: 4px;
+    pointer-events: none; z-index: 2; text-align: center; color: #fff; font-family: var(--font);
+    font-size: clamp(14px, 2.7cqw, 44px); line-height: 1.25;
+  }
+  .captions :global(.sub-cue) { max-width: 100%; }
+  .captions :global(.sub-cue-text) {
+    background: rgba(0, 0, 0, 0.6); color: #fff; padding: 1px 6px; border-radius: 2px;
+    box-decoration-break: clone; -webkit-box-decoration-break: clone; white-space: pre-line;
+  }
   .overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 12px; padding: 24px; text-align: center; background: rgba(11, 11, 12, 0.88); color: var(--text-2); z-index: 2;
