@@ -20,7 +20,6 @@
   let scrubMs = $state<number | null>(null);
   let volume = $state(Number(localStorage.getItem('wp_volume') ?? '1'));
   let muted = $state(false);
-  let subKey = $state(localStorage.getItem('wp_sub') ?? '');
   let tick: ReturnType<typeof setInterval>;
   let lastReport = 0;
 
@@ -182,9 +181,10 @@
 
   // ----- subtitles -----
   $effect(() => {
-    localStorage.setItem('wp_sub', subKey);
     const v = video;
     const subs = src?.subtitles ?? [];
+    const subKey = st.subKey ?? '';
+    loaded; // re-apply after a source reload
     if (!v) return;
     const apply = () => {
       for (let i = 0; i < v.textTracks.length; i++) {
@@ -193,7 +193,11 @@
     };
     apply();
     v.textTracks.addEventListener('addtrack', apply);
-    return () => v.textTracks.removeEventListener('addtrack', apply);
+    v.addEventListener('loadedmetadata', apply);
+    return () => {
+      v.textTracks.removeEventListener('addtrack', apply);
+      v.removeEventListener('loadedmetadata', apply);
+    };
   });
 
   // ----- timeline -----
@@ -363,7 +367,17 @@
         <span class="spacer"></span>
         {#if (src?.audio?.length ?? 0) > 1}
           <label class="sr-only" for="audio-pick">Audio track</label>
-          <select id="audio-pick" class="pick" value={src?.audioIdx} onchange={(e) => room.chooseAudio(Number(e.currentTarget.value))}>
+          <select
+            id="audio-pick"
+            class="pick"
+            value={st.audioIdx}
+            disabled={!room.canControl}
+            title={room.canControl ? undefined : 'Only the host can change the audio track'}
+            onchange={(e) => {
+              room.chooseAudio(Number(e.currentTarget.value));
+              e.currentTarget.value = String(st.audioIdx); // follows the room's state once it changes
+            }}
+          >
             {#each src?.audio ?? [] as a}
               <option value={a.idx}>Audio: {a.label}</option>
             {/each}
@@ -371,7 +385,17 @@
         {/if}
         {#if (src?.subtitles?.length ?? 0) > 0}
           <label class="sr-only" for="sub-pick">Subtitles</label>
-          <select id="sub-pick" class="pick" bind:value={subKey}>
+          <select
+            id="sub-pick"
+            class="pick"
+            value={st.subKey}
+            disabled={!room.canControl}
+            title={room.canControl ? undefined : 'Only the host can change subtitles'}
+            onchange={(e) => {
+              room.chooseSubs(e.currentTarget.value);
+              e.currentTarget.value = st.subKey;
+            }}
+          >
             <option value="">CC: Off</option>
             {#each src?.subtitles ?? [] as s}
               <option value={s.key}>CC: {s.label}</option>

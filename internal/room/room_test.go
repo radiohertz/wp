@@ -51,6 +51,17 @@ func newHarness(t *testing.T) *harness {
 	if _, err := st.UpsertMedia(context.Background(), m, []store.Track{{Kind: "audio", Codec: "aac"}}); err != nil {
 		t.Fatal(err)
 	}
+	// A second movie with two audio tracks and two text subtitle tracks (media id 2).
+	m2 := &store.Media{Path: "/movies/Multi (2021).mkv", Title: "Multi", Year: 2021, DurationMs: 600_000,
+		Container: "mkv", VideoCodec: "h264", BitDepth: 8, HasCues: true}
+	if _, err := st.UpsertMedia(context.Background(), m2, []store.Track{
+		{Kind: "audio", Idx: 0, Codec: "aac", Channels: 2, Lang: "en", Default: true},
+		{Kind: "audio", Idx: 1, Codec: "aac", Channels: 6, Lang: "fr"},
+		{Kind: "subtitle", Idx: 0, Codec: "subrip", Lang: "en", Default: true},
+		{Kind: "subtitle", Idx: 1, Codec: "subrip", Lang: "fr"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return &harness{t: t, room: r, srv: srv, st: st}
 }
 
@@ -235,5 +246,93 @@ func TestRapidToggleIsQuiet(t *testing.T) {
 		default:
 			return
 		}
+	}
+}
+
+func srcOf(m map[string]any) map[string]any { return m["source"].(map[string]any) }
+
+func TestAudioAndSubsSyncAcrossClients(t *testing.T) {
+	h := newHarness(t)
+	noFallbacks(t, h)
+	host := h.connect(1, "admin", "Host")
+	guest := h.connect(2, "guest", "Sam")
+	host.waitFor("hello", nil)
+	guest.waitFor("hello", nil)
+	host.send(map[string]any{"t": "load", "mediaId": 2})
+	// Defaults: first audio, default subtitle track.
+	guest.waitFor("state", func(m map[string]any) bool {
+		st := state(m)
+		return st["mediaId"] == 2.0 && st["audioIdx"] == 0.0 && st["subKey"] == "subtitle-0"
+	})
+
+	// A guest (controls allowed) switches audio: everyone's source follows.
+	guest.send(map[string]any{"t": "audio", "audioIdx": 1})
+	for _, c := range []*wsClient{host, guest} {
+		c.waitFor("state", func(m map[string]any) bool { return state(m)["audioIdx"] == 1.0 })
+		c.waitFor("source", func(m map[string]any) bool { return srcOf(m)["audioIdx"] == 1.0 })
+	}
+	// Invalid index is ignored; valid subs change reaches everyone.
+	host.send(map[string]any{"t": "audio", "audioIdx": 9})
+	host.send(map[string]any{"t": "subs", "subKey": "bogus"})
+	host.send(map[string]any{"t": "subs", "subKey": "subtitle-1"})
+	for _, c := range []*wsClient{host, guest} {
+		c.waitFor("state", func(m map[string]any) bool { return state(m)["subKey"] == "subtitle-1" && state(m)["audioIdx"] == 1.0 })
+	}
+	host.send(map[string]any{"t": "subs", "subKey": ""})
+	guest.waitFor("state", func(m map[string]any) bool { return state(m)["subKey"] == "" })
+}
+
+func TestLoadWithOptions(t *testing.T) {
+	h := newHarness(t)
+	noFallbacks(t, h)
+	host := h.connect(1, "admin", "Host")
+	guest := h.connect(2, "guest", "Sam")
+	host.waitFor("hello", nil)
+	guest.waitFor("hello", nil)
+	host.send(map[string]any{"t": "load", "mediaId": 2, "audioIdx": 1, "subKey": ""})
+	guest.waitFor("state", func(m map[string]any) bool {
+		st := state(m)
+		return st["mediaId"] == 2.0 && st["audioIdx"] == 1.0 && st["subKey"] == ""
+	})
+	guest.waitFor("source", func(m map[string]any) bool { return srcOf(m)["audioIdx"] == 1.0 })
+	// Invalid options fall back to defaults.
+	host.send(map[string]any{"t": "load", "mediaId": 2, "audioIdx": 7, "subKey": "nope"})
+	guest.waitFor("state", func(m map[string]any) bool {
+		st := state(m)
+		return st["audioIdx"] == 0.0 && st["subKey"] == "subtitle-0"
+	})
+}
+
+func TestGuestsBlockedFromTrackChanges(t *testing.T) {
+	h := newHarness(t)
+	host := h.connect(1, "admin", "Host")
+	guest := h.connect(2, "guest", "Sam")
+	host.waitFor("hello", nil)
+	guest.waitFor("hello", nil)
+	host.send(map[string]any{"t": "load", "mediaId": 2})
+	guest.waitFor("state", func(m map[string]any) bool { return state(m)["mediaId"] == 2.0 })
+	s := DefaultSettings()
+	s.GuestsCanControl = false
+	if err := h.room.UpdateSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	guest.waitFor("settings", nil)
+	guest.send(map[string]any{"t": "audio", "audioIdx": 1})
+	guest.waitFor("error", nil)
+	guest.send(map[string]any{"t": "subs", "subKey": ""})
+	guest.waitFor("error", nil)
+	var pb Playback
+	h.room.do(func() { pb = h.room.pb })
+	if pb.AudioIdx != 0 || pb.SubKey != "subtitle-0" {
+		t.Fatalf("guest changed tracks: %+v", pb)
+	}
+}
+
+// noFallbacks keeps non-default audio tracks from starting real transcodes in tests.
+func noFallbacks(t *testing.T, h *harness) {
+	s := DefaultSettings()
+	s.AllowFallbacks = false
+	if err := h.room.UpdateSettings(s); err != nil {
+		t.Fatal(err)
 	}
 }

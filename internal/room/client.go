@@ -23,7 +23,8 @@ type inMsg struct {
 	Waiting  bool           `json:"waiting"`
 	Body     string         `json:"body"`
 	Caps     *delivery.Caps `json:"caps"`
-	AudioIdx int            `json:"audioIdx"`
+	AudioIdx *int           `json:"audioIdx"`
+	SubKey   *string        `json:"subKey"`
 	DriftMs  int            `json:"driftMs"`
 }
 
@@ -34,7 +35,6 @@ type Client struct {
 	send chan []byte
 
 	caps     *delivery.Caps
-	audioIdx int
 	src      Source
 	waiting  bool
 	driftMs  int

@@ -13,6 +13,8 @@ type Playback struct {
 	Rate       float64 `json:"rate"`
 	UpdatedAt  int64   `json:"updatedAt"`
 	Seq        int64   `json:"seq"` // bumps on every change
+	AudioIdx   int     `json:"audioIdx"`
+	SubKey     string  `json:"subKey"` // "" = subtitles off
 }
 
 // Running reports whether the movie clock is advancing.
@@ -71,8 +73,21 @@ func (p *Playback) SetStalled(now int64, stalled bool) bool {
 	return true
 }
 
-func (p *Playback) Load(now int64, id int64, title string, durationMs int64) {
-	*p = Playback{MediaID: id, Title: title, DurationMs: durationMs, Rate: 1, UpdatedAt: now, Seq: p.Seq + 1}
+func (p *Playback) Load(now int64, id int64, title string, durationMs int64, audioIdx int, subKey string) {
+	*p = Playback{MediaID: id, Title: title, DurationMs: durationMs, Rate: 1, UpdatedAt: now, Seq: p.Seq + 1,
+		AudioIdx: audioIdx, SubKey: subKey}
+}
+
+// SetAudio changes the room-wide audio track.
+func (p *Playback) SetAudio(now int64, idx int) {
+	p.freeze(now)
+	p.AudioIdx = idx
+}
+
+// SetSub changes the room-wide subtitle track ("" = off).
+func (p *Playback) SetSub(now int64, key string) {
+	p.freeze(now)
+	p.SubKey = key
 }
 
 // CheckEnded stops playback when the movie runs out.

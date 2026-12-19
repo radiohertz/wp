@@ -178,6 +178,12 @@ func (r *Room) restore() {
 	// spent with the server down doesn't count. Everyone resumes paused.
 	r.media = m
 	r.pb = pb
+	if !validAudio(m, pb.AudioIdx) {
+		r.pb.AudioIdx = defaultAudio(m)
+	}
+	if !validSub(m, pb.SubKey) {
+		r.pb.SubKey = defaultSub(m)
+	}
 	r.pb.Playing, r.pb.Stalled, r.pb.UpdatedAt = false, false, nowMs()
 }
 
@@ -388,28 +394,37 @@ func langName(code string) string {
 	return code
 }
 
-func (r *Room) computeSource(c *Client) Source {
-	m := r.media
-	if m == nil || r.pb.MediaID == 0 {
-		return Source{Kind: "none", Status: "none"}
-	}
-	src := Source{MediaID: m.ID, AudioIdx: c.audioIdx, DurationMs: m.DurationMs}
+// TrackOptions lists the audio tracks and text subtitle tracks a viewer can pick,
+// with the same labels and keys the player uses.
+func TrackOptions(m *store.Media) ([]AudioInfo, []SubInfo) {
+	var audio []AudioInfo
+	var subs []SubInfo
 	for _, t := range m.Audio {
-		src.Audio = append(src.Audio, AudioInfo{Idx: t.Idx, Label: trackLabel(t), Default: t.Default})
+		audio = append(audio, AudioInfo{Idx: t.Idx, Label: trackLabel(t), Default: t.Default})
 	}
 	for _, t := range m.Subtitles {
 		if !t.TextSub() {
 			continue
 		}
-		k := t.Kind + "-" + strconv.Itoa(t.Idx)
-		src.Subtitles = append(src.Subtitles, SubInfo{Key: k, Label: trackLabel(t), Lang: t.Lang, Default: t.Default,
+		k := subKey(t)
+		subs = append(subs, SubInfo{Key: k, Label: trackLabel(t), Lang: t.Lang, Default: t.Default,
 			URL: fmt.Sprintf("/media/%d/subs/%s.vtt", m.ID, k)})
 	}
+	return audio, subs
+}
+
+func (r *Room) computeSource(c *Client) Source {
+	m := r.media
+	if m == nil || r.pb.MediaID == 0 {
+		return Source{Kind: "none", Status: "none"}
+	}
+	src := Source{MediaID: m.ID, AudioIdx: r.pb.AudioIdx, DurationMs: m.DurationMs}
+	src.Audio, src.Subtitles = TrackOptions(m)
 	if c.caps == nil {
 		src.Kind, src.Status = "none", "none" // waiting for the browser to report what it can play
 		return src
 	}
-	d := delivery.Decide(m, *c.caps, c.audioIdx, r.settings.MaxBitrateKbps)
+	d := delivery.Decide(m, *c.caps, r.pb.AudioIdx, r.settings.MaxBitrateKbps)
 	src.Level, src.Reason = d.Level, d.Reason
 	switch {
 	case d.Level == delivery.Unplayable:
@@ -421,9 +436,9 @@ func (r *Room) computeSource(c *Client) Source {
 		src.Kind, src.Status = "none", "unplayable"
 		src.Reason = d.Reason + " (fallbacks are turned off)"
 	default:
-		p := r.tm.Ensure(context.Background(), m, d.Level, c.audioIdx)
+		p := r.tm.Ensure(context.Background(), m, d.Level, r.pb.AudioIdx)
 		src.Kind, src.Status, src.Progress, src.Error = "hls", p.Status, p.Progress, p.Error
-		src.URL = fmt.Sprintf("/hls/%d/%s-a%d/index.m3u8", m.ID, d.Level, c.audioIdx)
+		src.URL = fmt.Sprintf("/hls/%d/%s-a%d/index.m3u8", m.ID, d.Level, r.pb.AudioIdx)
 	}
 	return src
 }
@@ -491,9 +506,47 @@ func (r *Room) handle(c *Client, in *inMsg) {
 			r.sendSource(c)
 		}
 	case "audio":
-		if r.media != nil && in.AudioIdx >= 0 && in.AudioIdx < max(1, len(r.media.Audio)) {
-			c.audioIdx = in.AudioIdx
-			r.sendSource(c)
+		if r.media == nil || r.pb.MediaID == 0 {
+			return
+		}
+		if !r.canControl(c) {
+			c.enqueue(msg("error", map[string]any{"error": "Only the host can control playback right now."}))
+			return
+		}
+		if in.AudioIdx == nil || !validAudio(r.media, *in.AudioIdx) || *in.AudioIdx == r.pb.AudioIdx {
+			return
+		}
+		r.pb.SetAudio(now, *in.AudioIdx)
+		r.changed()
+		for o := range r.clients {
+			r.sendSource(o)
+		}
+		for _, t := range r.media.Audio {
+			if t.Idx == *in.AudioIdx {
+				r.system(fmt.Sprintf("%s switched audio to %s", c.sess.DisplayName, trackLabel(t)))
+			}
+		}
+	case "subs":
+		if r.media == nil || r.pb.MediaID == 0 {
+			return
+		}
+		if !r.canControl(c) {
+			c.enqueue(msg("error", map[string]any{"error": "Only the host can control playback right now."}))
+			return
+		}
+		if in.SubKey == nil || !validSub(r.media, *in.SubKey) || *in.SubKey == r.pb.SubKey {
+			return
+		}
+		r.pb.SetSub(now, *in.SubKey)
+		r.changed()
+		if *in.SubKey == "" {
+			r.system(c.sess.DisplayName + " turned subtitles off")
+		} else {
+			for _, t := range r.media.Subtitles {
+				if t.TextSub() && subKey(t) == *in.SubKey {
+					r.system(fmt.Sprintf("%s switched subtitles to %s", c.sess.DisplayName, trackLabel(t)))
+				}
+			}
 		}
 	case "play", "pause", "seek":
 		if r.pb.MediaID == 0 {
@@ -525,7 +578,7 @@ func (r *Room) handle(c *Client, in *inMsg) {
 		if c.sess.Role != "admin" {
 			return
 		}
-		r.load(c, in.MediaID)
+		r.load(c, in.MediaID, in.AudioIdx, in.SubKey)
 	case "buffering":
 		if c.waiting != in.Waiting {
 			c.waiting = in.Waiting
@@ -546,7 +599,7 @@ func (r *Room) handle(c *Client, in *inMsg) {
 	}
 }
 
-func (r *Room) load(c *Client, id int64) {
+func (r *Room) load(c *Client, id int64, audio *int, sub *string) {
 	m, err := r.st.MediaByID(context.Background(), id)
 	if err != nil || m.Missing {
 		c.enqueue(msg("error", map[string]any{"error": "That movie isn't available."}))
@@ -554,15 +607,57 @@ func (r *Room) load(c *Client, id int64) {
 	}
 	r.media = m
 	r.burst = nil
-	r.pb.Load(nowMs(), m.ID, displayTitle(m), m.DurationMs)
+	a, sk := defaultAudio(m), defaultSub(m)
+	if audio != nil && validAudio(m, *audio) {
+		a = *audio
+	}
+	if sub != nil && validSub(m, *sub) {
+		sk = *sub
+	}
+	r.pb.Load(nowMs(), m.ID, displayTitle(m), m.DurationMs, a, sk)
 	r.st.TouchPlayed(context.Background(), m.ID)
 	r.tm.CancelExcept(m.ID)
 	for o := range r.clients {
-		o.audioIdx, o.waiting = defaultAudio(m), false
+		o.waiting = false
 		r.sendSource(o)
 	}
 	r.changed()
 	r.system(fmt.Sprintf("%s started %s", c.sess.DisplayName, displayTitle(m)))
+}
+
+func subKey(t store.Track) string { return t.Kind + "-" + strconv.Itoa(t.Idx) }
+
+func validAudio(m *store.Media, idx int) bool {
+	if len(m.Audio) == 0 {
+		return idx == 0
+	}
+	for _, t := range m.Audio {
+		if t.Idx == idx {
+			return true
+		}
+	}
+	return false
+}
+
+func validSub(m *store.Media, key string) bool {
+	if key == "" {
+		return true
+	}
+	for _, t := range m.Subtitles {
+		if t.TextSub() && subKey(t) == key {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultSub(m *store.Media) string {
+	for _, t := range m.Subtitles {
+		if t.TextSub() && t.Default {
+			return subKey(t)
+		}
+	}
+	return ""
 }
 
 func defaultAudio(m *store.Media) int {
@@ -671,9 +766,6 @@ func (r *Room) join(c *Client) {
 			}
 		}
 		r.clients[c] = struct{}{}
-		if r.media != nil {
-			c.audioIdx = defaultAudio(r.media)
-		}
 		c.enqueue(msg("hello", map[string]any{
 			"you":       map[string]any{"sessionId": c.sess.ID, "name": c.sess.DisplayName, "role": c.sess.Role},
 			"state":     r.pb,

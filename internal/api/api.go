@@ -208,6 +208,9 @@ type libraryItem struct {
 	Reason   string                       `json:"reason"`
 	Browsers map[string]delivery.Decision `json:"browsers"`
 	Prepared []string                     `json:"prepared"`
+	// Pickable tracks, labelled the same way the player labels them.
+	AudioOptions []room.AudioInfo `json:"audioOptions"`
+	SubOptions   []room.SubInfo   `json:"subOptions"`
 }
 
 func (s *Server) library(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +233,7 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 		for _, b := range delivery.PresetOrder {
 			it.Browsers[b] = delivery.Decide(m, delivery.Presets[b], 0, maxKbps)
 		}
+		it.AudioOptions, it.SubOptions = room.TrackOptions(m)
 		// The label is what Chrome/Edge, most people's browser, will need.
 		it.Label, it.Reason = it.Browsers["chrome"].Level, it.Browsers["chrome"].Reason
 		if m.ProbeError != "" {

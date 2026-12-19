@@ -12,6 +12,8 @@ export interface Playback {
   rate: number;
   updatedAt: number;
   seq: number;
+  audioIdx: number;
+  subKey: string; // '' = subtitles off
 }
 
 export interface Settings {
@@ -92,7 +94,8 @@ export type ClientMsg =
   | { t: 'play' }
   | { t: 'pause' }
   | { t: 'seek'; posMs: number }
-  | { t: 'load'; mediaId: number }
+  | { t: 'subs'; subKey: string }
+  | { t: 'load'; mediaId: number; audioIdx?: number; subKey?: string }
   | { t: 'buffering'; waiting: boolean }
   | { t: 'report'; driftMs: number }
   | { t: 'chat'; body: string }
@@ -123,6 +126,8 @@ export interface LibraryItem {
   reason: string;
   browsers: Record<string, Decision>;
   prepared: string[] | null;
+  audioOptions: AudioInfo[] | null;
+  subOptions: SubInfo[] | null;
 }
 
 export interface ShareLink {

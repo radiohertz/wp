@@ -5,7 +5,7 @@ import { ClockSync } from './sync/engine';
 import { toast } from './toast.svelte';
 import { Socket } from './ws';
 
-const EMPTY: Playback = { mediaId: 0, title: '', durationMs: 0, playing: false, stalled: false, posMs: 0, rate: 1, updatedAt: 0, seq: 0 };
+const EMPTY: Playback = { mediaId: 0, title: '', durationMs: 0, playing: false, stalled: false, posMs: 0, rate: 1, updatedAt: 0, seq: 0, audioIdx: 0, subKey: '' };
 
 /** Live room state shared by every screen. One per signed-in tab. */
 export class RoomStore {
@@ -135,11 +135,14 @@ export class RoomStore {
   seek(posMs: number) {
     this.guard() && this.send({ t: 'seek', posMs: Math.max(0, Math.round(posMs)) });
   }
-  load(mediaId: number) {
-    this.send({ t: 'load', mediaId });
+  load(mediaId: number, opts: { audioIdx?: number; subKey?: string } = {}) {
+    this.send({ t: 'load', mediaId, ...opts });
   }
   chooseAudio(idx: number) {
-    this.send({ t: 'audio', audioIdx: idx });
+    this.guard() && this.send({ t: 'audio', audioIdx: idx });
+  }
+  chooseSubs(subKey: string) {
+    this.guard() && this.send({ t: 'subs', subKey });
   }
   chat(body: string) {
     this.send({ t: 'chat', body });

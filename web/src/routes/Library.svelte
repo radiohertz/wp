@@ -64,10 +64,32 @@
     return t.kind === 'sidecar' || ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'].includes(t.codec);
   }
 
-  function play(i: LibraryItem) {
-    room.load(i.id);
+  // Track picker: shown when there is a real choice (several audio tracks or any text subtitles).
+  let picking = $state(false);
+  let pickAudio = $state(0);
+  let pickSub = $state('');
+
+  const hasChoice = (i: LibraryItem) => (i.audioOptions?.length ?? 0) > 1 || (i.subOptions?.length ?? 0) > 0;
+  const defaultAudioOf = (i: LibraryItem) => (i.audioOptions?.find((a) => a.default) ?? i.audioOptions?.[0])?.idx ?? 0;
+  const defaultSubOf = (i: LibraryItem) => i.subOptions?.find((s) => s.default)?.key ?? '';
+
+  // Reset the picker whenever another movie is selected.
+  $effect(() => {
+    selectedId;
+    picking = false;
+  });
+
+  function start(i: LibraryItem, audioIdx: number, subKey: string) {
+    room.load(i.id, { audioIdx, subKey });
     toast.show(`Starting ${i.title}…`);
     router.go('/');
+  }
+
+  function play(i: LibraryItem) {
+    if (!hasChoice(i)) return start(i, defaultAudioOf(i), '');
+    pickAudio = defaultAudioOf(i);
+    pickSub = defaultSubOf(i);
+    picking = true;
   }
 
   async function rescan() {
@@ -167,9 +189,32 @@
         {/if}
 
         <span class="path mono">{sel.path}</span>
-        <button class="btn btn-primary btn-lg" onclick={() => play(sel!)} disabled={sel.label === 'unplayable'}>
-          {sel.id === lib?.nowPlaying ? 'Restart in room' : 'Play in room'}
-        </button>
+        {#if picking && hasChoice(sel)}
+          <div class="box">
+            <span class="box-title">Start with</span>
+            {#if (sel.audioOptions?.length ?? 0) > 1}
+              <label class="field" for="pick-audio">Audio</label>
+              <select id="pick-audio" class="input" bind:value={pickAudio}>
+                {#each sel.audioOptions ?? [] as a (a.idx)}<option value={a.idx}>{a.label}</option>{/each}
+              </select>
+            {/if}
+            {#if (sel.subOptions?.length ?? 0) > 0}
+              <label class="field" for="pick-sub">Subtitles</label>
+              <select id="pick-sub" class="input" bind:value={pickSub}>
+                <option value="">Off</option>
+                {#each sel.subOptions ?? [] as s (s.key)}<option value={s.key}>{s.label}</option>{/each}
+              </select>
+            {/if}
+            <div class="actions">
+              <button class="btn" onclick={() => (picking = false)}>Cancel</button>
+              <button class="btn btn-primary" onclick={() => start(sel!, pickAudio, pickSub)}>Start</button>
+            </div>
+          </div>
+        {:else}
+          <button class="btn btn-primary btn-lg" onclick={() => play(sel!)} disabled={sel.label === 'unplayable'}>
+            {sel.id === lib?.nowPlaying ? 'Restart in room' : 'Play in room'}
+          </button>
+        {/if}
         <span class="hint">Everyone sees it load. Anyone whose browser needs a converted copy gets one prepared, and playback waits for them.</span>
       </aside>
     {/if}
@@ -207,5 +252,7 @@
   .box-title { font-size: 12px; color: var(--muted); font-weight: 500; }
   .kv { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   .kv > span:last-child { text-align: right; }
+  .field { font-size: 12px; color: var(--muted); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .path { font-size: 12px; color: var(--faint); word-break: break-all; }
 </style>

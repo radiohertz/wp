@@ -4,7 +4,7 @@ import "testing"
 
 func TestPlaybackClock(t *testing.T) {
 	var p Playback
-	p.Load(1000, 7, "Arrival", 60_000)
+	p.Load(1000, 7, "Arrival", 60_000, 0, "")
 	if p.PositionAt(5000) != 0 {
 		t.Fatal("paused movie should not advance")
 	}
@@ -37,7 +37,7 @@ func TestPlaybackClock(t *testing.T) {
 
 func TestPlaybackStall(t *testing.T) {
 	var p Playback
-	p.Load(0, 1, "x", 100_000)
+	p.Load(0, 1, "x", 100_000, 0, "")
 	p.Play(0)
 	if !p.SetStalled(4000, true) {
 		t.Fatal("stall should change state")
@@ -59,7 +59,7 @@ func TestPlaybackStall(t *testing.T) {
 
 func TestSeekClamps(t *testing.T) {
 	var p Playback
-	p.Load(0, 1, "x", 10_000)
+	p.Load(0, 1, "x", 10_000, 0, "")
 	p.SeekTo(0, -5)
 	if p.PosMs != 0 {
 		t.Fatal("negative seek")
