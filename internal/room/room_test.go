@@ -173,6 +173,32 @@ func TestRoomSyncFlow(t *testing.T) {
 	})
 }
 
+func TestEndMovie(t *testing.T) {
+	h := newHarness(t)
+	host := h.connect(1, "admin", "Host")
+	guest := h.connect(2, "guest", "Sam")
+	host.waitFor("hello", nil)
+	guest.waitFor("hello", nil)
+	host.send(map[string]any{"t": "load", "mediaId": 1})
+	guest.waitFor("state", func(m map[string]any) bool { return state(m)["mediaId"] == 1.0 })
+
+	// Guests can't end the movie; the host's end clears it for everyone.
+	guest.send(map[string]any{"t": "end"})
+	host.send(map[string]any{"t": "end"})
+	guest.waitFor("source", func(m map[string]any) bool { return m["source"].(map[string]any)["status"] == "none" })
+	st := guest.waitFor("state", func(m map[string]any) bool { return state(m)["mediaId"] == 0.0 })
+	if s := state(st); s["playing"] == true || s["title"] != "" {
+		t.Fatalf("room should be empty after ending: %v", s)
+	}
+	guest.waitFor("chat", func(m map[string]any) bool {
+		return strings.Contains(m["message"].(map[string]any)["body"].(string), "Host ended")
+	})
+
+	// A new movie can be started afterwards.
+	host.send(map[string]any{"t": "load", "mediaId": 2})
+	guest.waitFor("state", func(m map[string]any) bool { return state(m)["mediaId"] == 2.0 })
+}
+
 func TestHostOnlyControl(t *testing.T) {
 	h := newHarness(t)
 	host := h.connect(1, "admin", "Host")

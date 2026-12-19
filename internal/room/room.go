@@ -584,6 +584,11 @@ func (r *Room) handle(c *Client, in *inMsg) {
 			return
 		}
 		r.load(c, in.MediaID, in.AudioIdx, in.SubKey)
+	case "end":
+		if c.sess.Role != "admin" {
+			return
+		}
+		r.endMovie(c.sess.DisplayName)
 	case "buffering":
 		if c.waiting != in.Waiting {
 			c.waiting = in.Waiting
@@ -638,6 +643,24 @@ func (r *Room) loadAs(by string, id int64, audio *int, sub *string) string {
 	r.changed()
 	r.system(fmt.Sprintf("%s started %s", by, displayTitle(m)))
 	return ""
+}
+
+// endMovie stops the current movie for everyone and leaves the room empty.
+func (r *Room) endMovie(by string) {
+	if r.pb.MediaID == 0 {
+		return
+	}
+	title := r.pb.Title
+	r.pb.Clear(nowMs())
+	r.media = nil
+	r.burst = nil
+	r.tm.CancelExcept(0)
+	for o := range r.clients {
+		o.waiting = false
+		r.sendSource(o)
+	}
+	r.changed()
+	r.system(fmt.Sprintf("%s ended %s", by, title))
 }
 
 func subKey(t store.Track) string { return t.Kind + "-" + strconv.Itoa(t.Idx) }

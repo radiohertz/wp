@@ -3,6 +3,7 @@
   const PATHS: Record<string, string> = {
     play: 'fill:M7 5l12 7-12 7z',
     pause: 'fill:M6 5h4v14H6zM14 5h4v14h-4z',
+    stop: 'fill:M6 6h12v12H6z',
     back10: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
     fwd10: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5',
     volume: 'M11 5L6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7',

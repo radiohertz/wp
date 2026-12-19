@@ -19,12 +19,20 @@
   let tab = $state<Tab>(saved ?? (room.me?.calls ? 'cameras' : 'chat'));
   $effect(() => localStorage.setItem('wp_sidebar', tab));
 
+  // With no movie loaded the cameras take the main area and the sidebar is just chat.
+  const hasMovie = $derived(!!room.state.mediaId);
+  const chatShowing = $derived(!hasMovie || tab === 'chat');
+
+  function endMovie() {
+    if (confirm(`End ${room.state.title || 'the movie'} for everyone?`)) room.endMovie();
+  }
+
   // Unread chat: messages from others that arrived while the chat wasn't showing.
   let seenAt = $state(room.clock.ready ? room.clock.serverNow() : Date.now());
   const chatMsgs = $derived(room.messages.filter((m) => m.kind === 'chat'));
   $effect(() => {
     const last = chatMsgs.at(-1)?.at ?? 0;
-    if (tab === 'chat' && last > seenAt) seenAt = last;
+    if (chatShowing && last > seenAt) seenAt = last;
   });
   const unread = $derived(chatMsgs.filter((m) => m.at > seenAt && m.sessionId !== room.me?.sessionId).length);
 
@@ -54,6 +62,9 @@
       <span class="title">{room.state.title || 'Nothing yet'}</span>
     </div>
     <div class="pill {pill.cls}" role="status"><span class="dot"></span>{pill.text}</div>
+    {#if room.isAdmin && hasMovie}
+      <button class="btn" onclick={endMovie} title="Stop the movie for everyone"><Icon name="stop" size={14} />End movie</button>
+    {/if}
     {#if room.picker && room.pickerHidden}
       <button class="btn slot" onclick={() => (room.pickerHidden = false)}><Icon name="dice" size={16} />Slot machine</button>
     {:else if room.isAdmin && !room.picker}
@@ -68,31 +79,48 @@
 
   <div class="content">
     <main>
-      <Player />
+      <!-- Kept mounted while hidden so it's ready the moment a movie loads. -->
+      <div class="player" class:hidden={!hasMovie}><Player /></div>
+      {#if !hasMovie}
+        <div class="empty">
+          <Icon name="film" size={20} stroke={1.6} />
+          {#if room.isAdmin}
+            <span>Pick a movie to start the watch party.</span>
+            <a href="/admin/library" use:link class="btn btn-sm btn-primary">Open library</a>
+          {:else}
+            <span>Waiting for the host to pick a movie…</span>
+          {/if}
+        </div>
+        <CameraGrid variant="stage" />
+      {/if}
       <CallBar />
     </main>
 
     <aside>
-      <div role="tablist" aria-label="Sidebar" class="tabs">
-        <button role="tab" aria-selected={tab === 'chat'} onclick={() => (tab = 'chat')}>
-          Chat
-          {#if unread && tab !== 'chat'}<span class="badge" aria-label="{unread} unread">{unread > 99 ? '99+' : unread}</span>{/if}
-        </button>
-        <button role="tab" aria-selected={tab === 'cameras'} onclick={() => (tab = 'cameras')}>Cameras · {watching}</button>
-      </div>
-      {#if tab === 'chat'}
-        {#if list.length > 1}
-          <button class="mini" onclick={() => (tab = 'cameras')} aria-label="Show camera grid">
-            {#each list.slice(0, 8) as m (m.sessionId)}
-              <span class="mini-dot" class:speaking={m.speaking} style:background={avatarColor(m.sessionId)} title={m.name}>{initial(m.name)}</span>
-            {/each}
-            <span class="spacer"></span>
-            <span class="faint small">Show cameras</span>
-          </button>
-        {/if}
+      {#if !hasMovie}
         <ChatPanel />
       {:else}
-        <CameraGrid {unread} onOpenChat={() => (tab = 'chat')} />
+        <div role="tablist" aria-label="Sidebar" class="tabs">
+          <button role="tab" aria-selected={tab === 'chat'} onclick={() => (tab = 'chat')}>
+            Chat
+            {#if unread && tab !== 'chat'}<span class="badge" aria-label="{unread} unread">{unread > 99 ? '99+' : unread}</span>{/if}
+          </button>
+          <button role="tab" aria-selected={tab === 'cameras'} onclick={() => (tab = 'cameras')}>Cameras · {watching}</button>
+        </div>
+        {#if tab === 'chat'}
+          {#if list.length > 1}
+            <button class="mini" onclick={() => (tab = 'cameras')} aria-label="Show camera grid">
+              {#each list.slice(0, 8) as m (m.sessionId)}
+                <span class="mini-dot" class:speaking={m.speaking} style:background={avatarColor(m.sessionId)} title={m.name}>{initial(m.name)}</span>
+              {/each}
+              <span class="spacer"></span>
+              <span class="faint small">Show cameras</span>
+            </button>
+          {/if}
+          <ChatPanel />
+        {:else}
+          <CameraGrid {unread} onOpenChat={() => (tab = 'chat')} />
+        {/if}
       {/if}
     </aside>
   </div>
@@ -120,6 +148,10 @@
     flex: 1 1 380px; max-width: 100%; display: flex; flex-direction: column; border-radius: var(--radius-lg);
     background: var(--surface); overflow: hidden; height: calc(100vh - 106px); min-height: 480px; position: sticky; top: 16px;
   }
+  .player { display: contents; }
+  .player.hidden { display: none; }
+  .empty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-radius: var(--radius-lg); background: var(--surface); color: var(--muted); }
+  .empty span { flex: 1 1 200px; }
   .slot { border-color: var(--red); color: var(--red-text); }
   .signout { border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 8px 4px; }
   .signout:hover { color: var(--text); }

@@ -97,6 +97,7 @@ export type ClientMsg =
   | { t: 'seek'; posMs: number }
   | { t: 'subs'; subKey: string }
   | { t: 'load'; mediaId: number; audioIdx?: number; subKey?: string }
+  | { t: 'end' }
   | { t: 'buffering'; waiting: boolean }
   | { t: 'report'; driftMs: number }
   | { t: 'chat'; body: string }

@@ -155,6 +155,9 @@ export class RoomStore {
   load(mediaId: number, opts: { audioIdx?: number; subKey?: string } = {}) {
     this.send({ t: 'load', mediaId, ...opts });
   }
+  endMovie() {
+    this.send({ t: 'end' });
+  }
   chooseAudio(idx: number) {
     this.guard() && this.send({ t: 'audio', audioIdx: idx });
   }

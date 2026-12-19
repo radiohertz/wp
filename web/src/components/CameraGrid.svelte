@@ -6,11 +6,25 @@
   import { toast } from '../lib/toast.svelte';
   import Icon from './Icon.svelte';
 
-  let { unread, onOpenChat }: { unread: number; onOpenChat: () => void } = $props();
+  let {
+    variant = 'sidebar',
+    unread = 0,
+    onOpenChat,
+  }: { variant?: 'sidebar' | 'stage'; unread?: number; onOpenChat?: () => void } = $props();
 
   const list = $derived(members());
-  // 1–2 people: one big column. 3 or more: two columns.
-  const cols = $derived(list.length <= 2 ? 1 : 2);
+  const stage = $derived(variant === 'stage');
+  // Sidebar: 1–2 people in one big column, 3 or more in two.
+  // Stage (no movie): spread out across the main area.
+  let width = $state(0);
+  const cols = $derived.by(() => {
+    const n = list.length;
+    if (!stage) return n <= 2 ? 1 : 2;
+    const want = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    // Phones: tiles get too small past two across.
+    return width && width < 560 ? Math.min(want, 2) : want;
+  });
+  const rows = $derived(Math.max(1, Math.ceil(list.length / cols)));
   const latest = $derived([...room.messages].reverse().find((m) => m.kind === 'chat'));
 
   async function remove(m: Member) {
@@ -23,8 +37,13 @@
   }
 </script>
 
-<div class="wrap">
-  <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))">
+<div class="wrap" class:stage bind:clientWidth={width}>
+  <!-- On the stage, cap the width so every 16:9 row fits on screen. -->
+  <div
+    class="grid"
+    style:grid-template-columns="repeat({cols}, minmax(0, 1fr))"
+    style:max-width={stage ? `calc((100vh - 280px) * ${(16 * cols) / (9 * rows)})` : null}
+  >
     {#each list as m (m.sessionId)}
       {@const st = statusLabel(m)}
       <div class="tile" class:speaking={m.speaking}>
@@ -46,9 +65,9 @@
     {/each}
   </div>
 
-  <span class="spacer"></span>
+  {#if !stage}<span class="spacer"></span>{/if}
 
-  {#if latest}
+  {#if latest && !stage && onOpenChat}
     <button class="peek" onclick={onOpenChat}>
       <span class="peek-avatar" style:background={avatarColor(latest.sessionId)}>{initial(latest.name)}</span>
       <span class="peek-body">
@@ -92,4 +111,15 @@
   .peek-text { line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .peek-open { font-size: 12px; color: var(--green-text); white-space: nowrap; }
   @media (hover: none) { .remove { opacity: 1; } }
+
+  .wrap.stage { padding: 0; justify-content: center; overflow: visible; }
+  .stage .grid { width: 100%; min-width: min(100%, 320px); margin: 0 auto; gap: 12px; }
+  .stage .tile { aspect-ratio: 16 / 9; border-radius: var(--radius-lg); container-type: inline-size; }
+  /* Avatar scales with the tile: big on a wide stage, small on a phone. */
+  .stage .avatar { width: clamp(40px, 22cqi, 88px); height: auto; aspect-ratio: 1; font-size: clamp(16px, 8.5cqi, 34px); }
+  @container (min-width: 300px) {
+    .stage .name { left: 10px; bottom: 10px; font-size: 13px; padding: 4px 9px; }
+    .stage .status { top: 10px; right: 10px; font-size: 12px; }
+    .stage .remove { top: 10px; left: 10px; }
+  }
 </style>

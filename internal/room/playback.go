@@ -78,6 +78,11 @@ func (p *Playback) Load(now int64, id int64, title string, durationMs int64, aud
 		AudioIdx: audioIdx, SubKey: subKey}
 }
 
+// Clear empties the room: no movie loaded.
+func (p *Playback) Clear(now int64) {
+	*p = Playback{Rate: 1, UpdatedAt: now, Seq: p.Seq + 1}
+}
+
 // SetAudio changes the room-wide audio track.
 func (p *Playback) SetAudio(now int64, idx int) {
 	p.freeze(now)
