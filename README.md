@@ -39,8 +39,9 @@ open :8080).
 
 ## Deploy with Docker
 
-Images are published to `ghcr.io/radiohertz/wp` for linux/amd64 and
-linux/arm64. Just the server:
+Images are published to `ghcr.io/radiohertz/wp` for linux/amd64 (x86). For an
+ARM server, build it yourself with `docker build .` or add `linux/arm64` to
+`platforms` in `.github/workflows/docker.yml`. Just the server:
 
 ```bash
 docker run -d --name watchparty -p 8080:8080 \
