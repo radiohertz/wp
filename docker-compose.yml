@@ -1,0 +1,44 @@
+# docker compose up -d   (fill in .env first: cp .env.example .env)
+services:
+  app:
+    image: ghcr.io/radiohertz/wp:latest
+    # Or build it yourself from this folder instead of pulling:
+    # build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      WP_MOVIES_DIR: /movies
+      WP_DATA_DIR: /data
+    volumes:
+      - ${MOVIES_DIR}:/movies:ro
+      - appdata:/data
+    # For VAAPI hardware encoding, uncomment:
+    # devices: ["/dev/dri:/dev/dri"]
+    expose: ["8080"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      WP_DOMAIN: ${WP_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [app]
+
+  # Optional: self-hosted LiveKit instead of LiveKit Cloud. Start with
+  #   docker compose --profile livekit up -d
+  # and set LIVEKIT_URL=wss://<your domain>:7880 plus the key/secret in deploy/livekit.yaml.
+  livekit:
+    profiles: ["livekit"]
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    network_mode: host
+    volumes:
+      - ./deploy/livekit.yaml:/etc/livekit.yaml:ro
+
+volumes:
+  appdata:
+  caddydata:

@@ -1,0 +1,16 @@
+# Self-hosted LiveKit (optional; LiveKit Cloud works without this).
+# Open TCP 7880-7881 and UDP 50000-50100 on your firewall/router.
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: true
+# Built-in TURN helps friends behind strict networks. Needs a TLS cert for
+# your domain, or use udp_port only.
+turn:
+  enabled: true
+  udp_port: 3478
+keys:
+  # Generate with: openssl rand -hex 16 (key) and openssl rand -hex 32 (secret)
+  CHANGE_ME_KEY: CHANGE_ME_SECRET_AT_LEAST_32_CHARACTERS_LONG

@@ -1,0 +1,8 @@
+# Automatic HTTPS for the app. Browsers only allow camera/mic on HTTPS.
+{$WP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8080 {
+		# Long-lived WebSocket and large file range requests.
+		flush_interval -1
+	}
+}

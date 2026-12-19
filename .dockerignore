@@ -1,0 +1,5 @@
+bin
+.env
+dev.env
+web/node_modules
+web/dist
