@@ -92,6 +92,10 @@ var migrations = []string{
 		created_at INTEGER NOT NULL
 	);
 	CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+	// TMDB metadata is kept as a JSON document plus a timestamp so failed or
+	// empty lookups are not repeated on every scan.
+	`ALTER TABLE media ADD COLUMN tmdb_json TEXT NOT NULL DEFAULT '';
+	 ALTER TABLE media ADD COLUMN tmdb_checked_at INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func Open(dataDir string) (*Store, error) {

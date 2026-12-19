@@ -26,19 +26,22 @@ import (
 	"watchparty/internal/room"
 	"watchparty/internal/rtc"
 	"watchparty/internal/store"
+	"watchparty/internal/tmdb"
 	"watchparty/internal/transcode"
 )
 
 type Server struct {
-	Cfg     *config.Config
-	St      *store.Store
-	Auth    *auth.Auth
-	Room    *room.Room
-	Scanner *library.Scanner
-	TM      *transcode.Manager
-	LK      *rtc.LiveKit // nil when video calls aren't configured
-	Log     *slog.Logger
-	Web     fs.FS // built frontend (web/dist)
+	Cfg      *config.Config
+	St       *store.Store
+	Auth     *auth.Auth
+	Room     *room.Room
+	Scanner  *library.Scanner
+	Enricher *library.Enricher // nil when TMDB metadata is disabled
+	TMDB     *tmdb.Client      // nil when TMDB metadata is disabled
+	TM       *transcode.Manager
+	LK       *rtc.LiveKit // nil when video calls aren't configured
+	Log      *slog.Logger
+	Web      fs.FS // built frontend (web/dist)
 }
 
 func init() {
@@ -75,8 +78,11 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /api/admin/settings", admin(h(s.getSettings)))
 	mux.Handle("PUT /api/admin/settings", admin(h(s.putSettings)))
 	mux.Handle("POST /api/admin/kick", admin(h(s.kick)))
+	mux.Handle("POST /api/admin/metadata/refresh", admin(h(s.refreshMetadata)))
 
 	mux.Handle("GET /media/{id}/raw", sess(h(s.rawFile)))
+	mux.Handle("GET /media/{id}/poster", sess(h(s.poster)))
+	mux.Handle("GET /media/{id}/backdrop", sess(h(s.backdrop)))
 	mux.Handle("GET /media/{id}/subs/{file}", sess(h(s.subtitle)))
 	mux.Handle("GET /hls/{id}/{rend}/{file}", sess(h(s.hls)))
 	mux.Handle("GET /probe/sample.mkv", h(func(w http.ResponseWriter, r *http.Request) {
@@ -248,11 +254,26 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"items": items, "nowPlaying": s.Room.CurrentMediaID(), "lastScan": lastScan,
 		"cacheBytes": cache, "cacheMaxGb": s.Room.CacheMaxGB(), "moviesDir": s.Cfg.MoviesDir,
+		"tmdb": s.TMDB.Enabled(),
 	})
 }
 
 func (s *Server) rescan(w http.ResponseWriter, r *http.Request) {
 	s.Scanner.Trigger()
+	writeJSON(w, 202, map[string]bool{"ok": true})
+}
+
+func (s *Server) refreshMetadata(w http.ResponseWriter, r *http.Request) {
+	if !s.TMDB.Enabled() || s.Enricher == nil {
+		writeErr(w, 400, "TMDB metadata isn't configured.")
+		return
+	}
+	if err := s.St.ResetMetadata(r.Context()); err != nil {
+		s.Log.Error("reset metadata", "err", err)
+		writeErr(w, 500, "could not refresh metadata")
+		return
+	}
+	s.Enricher.Trigger()
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 
@@ -350,7 +371,7 @@ func (s *Server) deleteLink(w http.ResponseWriter, r *http.Request) {
 // ---------- settings & moderation ----------
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"settings": s.Room.Settings(), "hwaccel": s.Cfg.HWAccel})
+	writeJSON(w, 200, map[string]any{"settings": s.Room.Settings(), "hwaccel": s.Cfg.HWAccel, "tmdb": s.TMDB.Enabled()})
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +470,50 @@ func (s *Server) rawFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	// ServeContent handles Range requests, which is what lets browsers seek.
 	http.ServeContent(w, r, filepath.Base(m.Path), st.ModTime(), f)
+}
+
+// ---------- tmdb images ----------
+
+func (s *Server) poster(w http.ResponseWriter, r *http.Request) {
+	s.serveTMDBImage(w, r, "w500", func(m *store.Metadata) string { return m.PosterPath })
+}
+
+func (s *Server) backdrop(w http.ResponseWriter, r *http.Request) {
+	s.serveTMDBImage(w, r, "w1280", func(m *store.Metadata) string { return m.BackdropPath })
+}
+
+func (s *Server) serveTMDBImage(w http.ResponseWriter, r *http.Request, size string, pick func(*store.Metadata) string) {
+	id, ok := pathID(r)
+	if !ok || !s.TMDB.Enabled() {
+		http.NotFound(w, r)
+		return
+	}
+	m, err := s.St.MediaByID(r.Context(), id)
+	if err != nil || m.TMDB == nil {
+		http.NotFound(w, r)
+		return
+	}
+	imgPath := pick(m.TMDB)
+	if imgPath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	data, ct, err := s.TMDB.Image(r.Context(), size, imgPath)
+	if err != nil {
+		s.Log.Warn("tmdb image", "media", id, "path", imgPath, "err", err)
+		http.NotFound(w, r)
+		return
+	}
+	if ct == "" {
+		ct = mime.TypeByExtension(strings.ToLower(filepath.Ext(imgPath)))
+	}
+	if ct == "" {
+		ct = "image/jpeg"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "private, max-age=604800")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
 }
 
 var subFileRe = regexp.MustCompile(`^(subtitle|sidecar)-(\d+)\.vtt$`)

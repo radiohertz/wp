@@ -26,6 +26,12 @@ type Config struct {
 	LiveKitKey    string
 	LiveKitSecret string
 
+	// TMDB metadata (optional). Either a v3 API key or a v4 read access token
+	// enables automatic posters, overviews and ratings.
+	TMDBAPIKey    string
+	TMDBReadToken string
+	TMDBLanguage  string
+
 	DevProxy string // if set, non-API requests are proxied here (Vite dev server)
 }
 
@@ -42,6 +48,9 @@ func Load() (*Config, error) {
 		LiveKitURL:    os.Getenv("LIVEKIT_URL"),
 		LiveKitKey:    os.Getenv("LIVEKIT_API_KEY"),
 		LiveKitSecret: os.Getenv("LIVEKIT_API_SECRET"),
+		TMDBAPIKey:    firstEnv("WP_TMDB_API_KEY", "TMDB_API_KEY"),
+		TMDBReadToken: firstEnv("WP_TMDB_READ_TOKEN", "TMDB_READ_TOKEN", "TMDB_READ_ACCESS_TOKEN"),
+		TMDBLanguage:  env("WP_TMDB_LANGUAGE", "en-US"),
 		DevProxy:      os.Getenv("WP_DEV_PROXY"),
 	}
 	c.SecureCookies = boolEnv("WP_SECURE_COOKIES", strings.HasPrefix(c.PublicURL, "https://"))
@@ -71,11 +80,25 @@ func (c *Config) LiveKitEnabled() bool {
 	return c.LiveKitURL != "" && c.LiveKitKey != "" && c.LiveKitSecret != ""
 }
 
+// TMDBEnabled reports whether movie metadata lookups are configured.
+func (c *Config) TMDBEnabled() bool {
+	return c.TMDBAPIKey != "" || c.TMDBReadToken != ""
+}
+
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
 	}
 	return def
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func boolEnv(k string, def bool) bool {

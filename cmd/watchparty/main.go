@@ -19,6 +19,7 @@ import (
 	"watchparty/internal/room"
 	"watchparty/internal/rtc"
 	"watchparty/internal/store"
+	"watchparty/internal/tmdb"
 	"watchparty/internal/transcode"
 	"watchparty/web"
 )
@@ -75,16 +76,35 @@ func run(log *slog.Logger) error {
 	}
 
 	sc := library.NewScanner(cfg.MoviesDir, cfg.FFprobe, st, log)
-	sc.OnChange = rm.OnLibraryChange
+	var (
+		tmc      *tmdb.Client
+		enricher *library.Enricher
+	)
+	if cfg.TMDBEnabled() {
+		tmc = tmdb.New(cfg.TMDBAPIKey, cfg.TMDBReadToken, cfg.TMDBLanguage)
+		enricher = library.NewEnricher(st, tmc, log)
+		enricher.OnChange = rm.OnLibraryChange
+		sc.OnChange = func() {
+			rm.OnLibraryChange()
+			enricher.Trigger()
+		}
+		log.Info("tmdb metadata enabled", "language", cfg.TMDBLanguage)
+	} else {
+		sc.OnChange = rm.OnLibraryChange
+		log.Info("tmdb metadata disabled (set WP_TMDB_API_KEY or WP_TMDB_READ_TOKEN to enable)")
+	}
 
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return err
 	}
-	srv := &api.Server{Cfg: cfg, St: st, Auth: au, Room: rm, Scanner: sc, TM: tm, LK: lk, Log: log, Web: dist}
+	srv := &api.Server{Cfg: cfg, St: st, Auth: au, Room: rm, Scanner: sc, Enricher: enricher, TMDB: tmc, TM: tm, LK: lk, Log: log, Web: dist}
 
 	go rm.Run(ctx)
 	go sc.Run(ctx)
+	if enricher != nil {
+		go enricher.Run(ctx)
+	}
 	go func() {
 		t := time.NewTicker(6 * time.Hour)
 		defer t.Stop()

@@ -8,12 +8,13 @@
   import { router } from '../lib/router.svelte';
   import { toast } from '../lib/toast.svelte';
 
-  type Lib = { items: LibraryItem[]; nowPlaying: number; lastScan: number; cacheBytes: number; cacheMaxGb: number; moviesDir: string };
+  type Lib = { items: LibraryItem[]; nowPlaying: number; lastScan: number; cacheBytes: number; cacheMaxGb: number; moviesDir: string; tmdb?: boolean };
   let lib = $state<Lib | null>(null);
   let error = $state('');
   let q = $state('');
   let filter = $state<'all' | Level>('all');
   let selectedId = $state<number | null>(null);
+  let broken = $state<Record<string, boolean>>({});
 
   async function load() {
     try {
@@ -33,11 +34,19 @@
   });
 
   const items = $derived(
-    (lib?.items ?? []).filter(
-      (i) => (filter === 'all' || i.label === filter) && i.title.toLowerCase().includes(q.trim().toLowerCase()),
-    ),
+    (lib?.items ?? []).filter((i) => {
+      if (filter !== 'all' && i.label !== filter) return false;
+      const needle = q.trim().toLowerCase();
+      if (!needle) return true;
+      const hay = [i.title, i.tmdb?.title, i.tmdb?.overview, ...(i.tmdb?.genres ?? [])].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(needle);
+    }),
   );
   const sel = $derived(lib?.items.find((i) => i.id === selectedId) ?? null);
+
+  const titleOf = (i: LibraryItem) => i.tmdb?.title || i.title;
+  const yearOf = (i: LibraryItem) => Number(i.tmdb?.releaseDate?.slice(0, 4)) || i.year;
+  const fail = (key: string) => (broken[key] = true);
 
   const LABELS: Record<Level, { text: string; cls: string }> = {
     direct: { text: 'Direct play', cls: 'chip-green' },
@@ -98,6 +107,16 @@
     setTimeout(load, 3000);
   }
 
+  async function refreshMetadata() {
+    try {
+      await api.post('/api/admin/metadata/refresh');
+      toast.show('Refreshing metadata from TMDB…');
+      setTimeout(load, 4000);
+    } catch (e: any) {
+      toast.show(e.message);
+    }
+  }
+
   const cachePct = $derived(lib ? Math.min(100, (lib.cacheBytes / (lib.cacheMaxGb * 2 ** 30)) * 100) : 0);
 </script>
 
@@ -128,6 +147,9 @@
           {#each Object.entries(LABELS) as [k, v]}<option value={k}>{v.text}</option>{/each}
         </select>
         <button class="btn" onclick={rescan}><Icon name="refresh" size={16} />Rescan</button>
+        {#if lib?.tmdb}
+          <button class="btn" onclick={refreshMetadata} title="Fetch fresh titles, artwork and ratings from TMDB"><Icon name="film" size={16} />Refresh metadata</button>
+        {/if}
       </div>
 
       {#if error}
@@ -143,11 +165,16 @@
         {#each items as i (i.id)}
           <button class="movie" class:selected={i.id === selectedId} aria-pressed={i.id === selectedId} onclick={() => (selectedId = i.id)}>
             <div class="poster" style:background={poster(i.id)}>
-              <span class="poster-title">{i.title}</span>
+              {#if i.tmdb?.posterPath && !broken[`p-${i.id}`]}
+                <img class="poster-img" src={`/media/${i.id}/poster`} alt="" loading="lazy" onerror={() => fail(`p-${i.id}`)} />
+              {:else}
+                <span class="poster-title">{titleOf(i)}</span>
+              {/if}
               {#if i.id === lib?.nowPlaying}<span class="chip chip-brand now">Now playing</span>{/if}
             </div>
             <div class="info">
-              <span class="meta">{i.year || '—'} · {fmtTime(i.durationMs)}</span>
+              <span class="movie-title">{titleOf(i)}</span>
+              <span class="meta">{yearOf(i) || '—'} · {fmtTime(i.durationMs)}{#if i.tmdb?.rating} · ★ {i.tmdb.rating.toFixed(1)}{/if}</span>
               <span class="chip {LABELS[i.label].cls}">{LABELS[i.label].text}</span>
             </div>
           </button>
@@ -157,12 +184,24 @@
 
     {#if sel}
       <aside class="card detail">
-        <div class="hero" style:background={poster(sel.id)}></div>
+        <div class="hero" style:background={poster(sel.id)}>
+          {#if sel.tmdb?.backdropPath && !broken[`b-${sel.id}`]}
+            <img class="hero-img" src={`/media/${sel.id}/backdrop`} alt="" onerror={() => fail(`b-${sel.id}`)} />
+          {/if}
+        </div>
         <div>
-          <h2>{sel.title}</h2>
-          <span class="muted">{sel.year || 'Year unknown'} · {fmtTime(sel.durationMs)} · {fmtBytes(sel.size)}</span>
+          <h2>{titleOf(sel)}</h2>
+          <span class="muted">{yearOf(sel) || 'Year unknown'} · {fmtTime(sel.durationMs)} · {fmtBytes(sel.size)}</span>
+          {#if sel.tmdb?.rating || sel.tmdb?.genres?.length}
+            <div class="meta-row">
+              {#if sel.tmdb?.rating}<span class="rating">★ {sel.tmdb.rating.toFixed(1)}<span class="muted"> / 10</span></span>{/if}
+              {#each sel.tmdb?.genres ?? [] as g}<span class="chip chip-neutral">{g}</span>{/each}
+            </div>
+          {/if}
         </div>
         <span class="chip {LABELS[sel.label].cls}">{LABELS[sel.label].text}</span>
+        {#if sel.tmdb?.tagline}<p class="tagline">{sel.tmdb.tagline}</p>{/if}
+        {#if sel.tmdb?.overview}<p class="overview">{sel.tmdb.overview}</p>{/if}
         <p class="reason">{sel.probeError ? sel.probeError : sel.label === 'direct' ? 'Plays as is in most browsers. No processing needed.' : sel.reason}</p>
 
         {#if !sel.probeError}
@@ -237,16 +276,23 @@
   .movie { display: flex; flex-direction: column; padding: 8px; border-radius: var(--radius-lg); background: var(--surface); color: inherit; text-align: left; border: 2px solid transparent; }
   .movie:hover { background: var(--surface-2); }
   .movie.selected { border-color: var(--red); }
-  .poster { position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius); display: flex; align-items: flex-end; padding: 12px; }
+  .poster { position: relative; width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius); overflow: hidden; display: flex; align-items: flex-end; padding: 12px; }
+  .poster-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
   .poster-title { font-family: var(--display); font-weight: 600; font-size: 18px; line-height: 1.1; color: #f4f4f7; overflow-wrap: anywhere; }
   .now { position: absolute; top: 8px; left: 8px; font-size: 11px; }
   .info { display: flex; flex-direction: column; gap: 6px; padding: 10px 2px 2px; }
+  .movie-title { font-size: 13px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
   .meta { font-size: 12px; color: var(--muted); }
   .empty { padding: 24px; display: flex; flex-direction: column; gap: 8px; }
   .empty p { margin: 0; }
   .detail { flex: 1 1 320px; max-width: 100%; align-self: flex-start; padding: 20px; display: flex; flex-direction: column; gap: 16px; position: sticky; top: 16px; }
-  .hero { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius); }
+  .hero { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; }
+  .hero-img { width: 100%; height: 100%; object-fit: cover; display: block; }
   h2 { font-size: 22px; margin-bottom: 4px; }
+  .meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+  .rating { font-size: 13px; font-weight: 600; color: #f5c451; }
+  .tagline { margin: 0; color: var(--text-2); font-style: italic; }
+  .overview { margin: 0; color: var(--text-2); line-height: 1.5; font-size: 14px; }
   .reason { margin: 0; color: var(--text-2); line-height: 1.5; }
   .box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--radius); background: var(--surface-3); }
   .box-title { font-size: 12px; color: var(--muted); font-weight: 500; }

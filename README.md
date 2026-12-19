@@ -21,6 +21,8 @@ video/voice calls. One room, one host, invite links for guests.
 - **Chat** with `@1:10:12` timestamps that become "jump to" buttons and markers on the timeline.
 - **Video and voice** through LiveKit (Cloud's free plan, or self-hosted),
   with the movie getting quieter while people talk.
+- **TMDB metadata** (optional): posters, backdrops, overviews, genres and
+  ratings are matched from filenames and fetched in the background.
 
 ## Quick start (local)
 
@@ -102,6 +104,9 @@ Direct play streams the original file, so each viewer uses its full bitrate
 | `WP_HWACCEL` | `none` | `nvenc`, `vaapi` or `videotoolbox` for transcodes |
 | `WP_SECURE_COOKIES` | on for https URLs | |
 | `LIVEKIT_URL` / `_API_KEY` / `_API_SECRET` | – | Enables calls |
+| `WP_TMDB_API_KEY` | – | TMDB v3 API key for metadata and artwork |
+| `WP_TMDB_READ_TOKEN` | – | TMDB v4 read token (alternative to the API key) |
+| `WP_TMDB_LANGUAGE` | `en-US` | Language for TMDB titles and overviews |
 
 Movie files: `.mkv .mp4 .m4v .webm .mov .avi`. Subtitles inside MKVs (text
 formats) and sidecar files like `Movie (2020).en.srt` are shown;
@@ -114,7 +119,8 @@ cmd/watchparty        entry point
 internal/config       env configuration
 internal/store        SQLite schema and queries
 internal/auth         admin password, share links, session cookies
-internal/library      folder scanner, ffprobe analysis, MKV seek-index check
+internal/library      folder scanner, ffprobe analysis, MKV seek-index check, TMDB enrichment
+internal/tmdb         TMDB API client (matching and images)
 internal/delivery     picks direct play / remux / audio fix / transcode per browser
 internal/transcode    HLS fallback jobs, cache eviction, subtitles → WebVTT
 internal/room         the room: playback state, sync, chat, presence (WebSocket)

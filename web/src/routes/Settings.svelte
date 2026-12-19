@@ -7,16 +7,18 @@
 
   let s = $state<Settings | null>(null);
   let hwaccel = $state('none');
+  let tmdb = $state(false);
   let busy = $state(false);
 
   onMount(async () => {
-    const res = await api.get<{ settings: Settings; hwaccel: string }>('/api/admin/settings').catch((e) => {
+    const res = await api.get<{ settings: Settings; hwaccel: string; tmdb?: boolean }>('/api/admin/settings').catch((e) => {
       toast.show(e.message);
       return null;
     });
     if (res) {
       s = res.settings;
       hwaccel = res.hwaccel;
+      tmdb = !!res.tmdb;
     }
   });
 
@@ -100,6 +102,17 @@
               <span class="hint">Set with the WP_HWACCEL environment variable.</span>
             </div>
             <span class="muted">{HW[hwaccel] ?? hwaccel}</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Metadata</h2>
+          <div class="row">
+            <div class="text">
+              <span class="name">TMDB movie metadata</span>
+              <span class="hint">Posters, backdrops, overviews, genres and ratings are fetched automatically when <span class="mono">WP_TMDB_API_KEY</span> or <span class="mono">WP_TMDB_READ_TOKEN</span> is set.</span>
+            </div>
+            <span class="chip {tmdb ? 'chip-green' : 'chip-neutral'}">{tmdb ? 'Enabled' : 'Off'}</span>
           </div>
         </section>
 

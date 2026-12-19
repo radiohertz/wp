@@ -3,30 +3,58 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
 type Media struct {
-	ID           int64   `json:"id"`
-	Path         string  `json:"path"`
-	Size         int64   `json:"size"`
-	Mtime        int64   `json:"-"`
-	Title        string  `json:"title"`
-	Year         int     `json:"year"`
-	DurationMs   int64   `json:"durationMs"`
-	Container    string  `json:"container"`
-	BitrateKbps  int     `json:"bitrateKbps"`
-	VideoCodec   string  `json:"videoCodec"`
-	VideoProfile string  `json:"videoProfile"`
-	BitDepth     int     `json:"bitDepth"`
-	Width        int     `json:"width"`
-	Height       int     `json:"height"`
-	HasCues      bool    `json:"hasCues"`
-	ProbeError   string  `json:"probeError,omitempty"`
-	Missing      bool    `json:"missing"`
-	LastPlayedAt int64   `json:"lastPlayedAt"`
-	Audio        []Track `json:"audio"`
-	Subtitles    []Track `json:"subtitles"`
+	ID           int64     `json:"id"`
+	Path         string    `json:"path"`
+	Size         int64     `json:"size"`
+	Mtime        int64     `json:"-"`
+	Title        string    `json:"title"`
+	Year         int       `json:"year"`
+	DurationMs   int64     `json:"durationMs"`
+	Container    string    `json:"container"`
+	BitrateKbps  int       `json:"bitrateKbps"`
+	VideoCodec   string    `json:"videoCodec"`
+	VideoProfile string    `json:"videoProfile"`
+	BitDepth     int       `json:"bitDepth"`
+	Width        int       `json:"width"`
+	Height       int       `json:"height"`
+	HasCues      bool      `json:"hasCues"`
+	ProbeError   string    `json:"probeError,omitempty"`
+	Missing      bool      `json:"missing"`
+	LastPlayedAt int64     `json:"lastPlayedAt"`
+	TMDB         *Metadata `json:"tmdb,omitempty"`
+	Audio        []Track   `json:"audio"`
+	Subtitles    []Track   `json:"subtitles"`
+
+	tmdbCheckedAt int64
+}
+
+// Metadata is movie information fetched from TMDB. It is stored as JSON so
+// the schema does not need to grow with every field we decide to keep.
+type Metadata struct {
+	TmdbID       int64    `json:"tmdbId"`
+	Title        string   `json:"title,omitempty"`
+	Overview     string   `json:"overview,omitempty"`
+	Tagline      string   `json:"tagline,omitempty"`
+	PosterPath   string   `json:"posterPath,omitempty"`
+	BackdropPath string   `json:"backdropPath,omitempty"`
+	ReleaseDate  string   `json:"releaseDate,omitempty"`
+	Rating       float64  `json:"rating,omitempty"`
+	Votes        int      `json:"votes,omitempty"`
+	Runtime      int      `json:"runtime,omitempty"` // minutes
+	IMDBID       string   `json:"imdbId,omitempty"`
+	Genres       []string `json:"genres,omitempty"`
+}
+
+// MetadataCandidate is a library row that has not been looked up yet.
+type MetadataCandidate struct {
+	ID    int64
+	Title string
+	Year  int
 }
 
 type Track struct {
@@ -54,13 +82,24 @@ func (t Track) TextSub() bool {
 }
 
 const mediaCols = `id,path,size,mtime,title,year,duration_ms,container,bitrate_kbps,video_codec,video_profile,
-	bit_depth,width,height,has_cues,probe_error,missing,last_played_at`
+	bit_depth,width,height,has_cues,probe_error,missing,last_played_at,tmdb_json,tmdb_checked_at`
 
 func scanMedia(sc interface{ Scan(...any) error }) (*Media, error) {
 	var m Media
+	var raw string
 	err := sc.Scan(&m.ID, &m.Path, &m.Size, &m.Mtime, &m.Title, &m.Year, &m.DurationMs, &m.Container, &m.BitrateKbps,
-		&m.VideoCodec, &m.VideoProfile, &m.BitDepth, &m.Width, &m.Height, &m.HasCues, &m.ProbeError, &m.Missing, &m.LastPlayedAt)
-	return &m, err
+		&m.VideoCodec, &m.VideoProfile, &m.BitDepth, &m.Width, &m.Height, &m.HasCues, &m.ProbeError, &m.Missing, &m.LastPlayedAt,
+		&raw, &m.tmdbCheckedAt)
+	if err != nil {
+		return &m, err
+	}
+	if raw != "" {
+		var md Metadata
+		if json.Unmarshal([]byte(raw), &md) == nil {
+			m.TMDB = &md
+		}
+	}
+	return &m, nil
 }
 
 // FileStamp is what the scanner compares to decide whether to re-probe.
@@ -103,7 +142,10 @@ func (s *Store) UpsertMedia(ctx context.Context, m *Media, tracks []Track) (int6
 		ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,title=excluded.title,year=excluded.year,
 			duration_ms=excluded.duration_ms,container=excluded.container,bitrate_kbps=excluded.bitrate_kbps,
 			video_codec=excluded.video_codec,video_profile=excluded.video_profile,bit_depth=excluded.bit_depth,
-			width=excluded.width,height=excluded.height,has_cues=excluded.has_cues,probe_error=excluded.probe_error,missing=0
+			width=excluded.width,height=excluded.height,has_cues=excluded.has_cues,probe_error=excluded.probe_error,missing=0,
+			-- A different title/year means a different movie: look it up again.
+			tmdb_json=CASE WHEN media.title=excluded.title AND media.year=excluded.year THEN media.tmdb_json ELSE '' END,
+			tmdb_checked_at=CASE WHEN media.title=excluded.title AND media.year=excluded.year THEN media.tmdb_checked_at ELSE 0 END
 		RETURNING id`,
 		m.Path, m.Size, m.Mtime, m.Title, m.Year, m.DurationMs, m.Container, m.BitrateKbps, m.VideoCodec, m.VideoProfile,
 		m.BitDepth, m.Width, m.Height, m.HasCues, m.ProbeError, now()).Scan(&m.ID)
@@ -132,6 +174,49 @@ func (s *Store) SetMissing(ctx context.Context, id int64, missing bool) error {
 
 func (s *Store) TouchPlayed(ctx context.Context, id int64) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE media SET last_played_at=? WHERE id=?`, now(), id)
+	return err
+}
+
+// PendingMetadata lists visible movies whose TMDB lookup has not run yet.
+func (s *Store) PendingMetadata(ctx context.Context, limit int) ([]MetadataCandidate, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,title,year FROM media
+		WHERE missing=0 AND tmdb_checked_at=0 ORDER BY id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MetadataCandidate
+	for rows.Next() {
+		var c MetadataCandidate
+		if err := rows.Scan(&c.ID, &c.Title, &c.Year); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// SetMediaMetadata saves a TMDB match. Passing nil records a completed lookup
+// with no match, so the movie is not queried on every scan.
+func (s *Store) SetMediaMetadata(ctx context.Context, id int64, md *Metadata) error {
+	raw := ""
+	if md != nil {
+		b, err := json.Marshal(md)
+		if err != nil {
+			return err
+		}
+		raw = string(b)
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE media SET tmdb_json=?,tmdb_checked_at=? WHERE id=?`, raw, now(), id)
+	return err
+}
+
+// ResetMetadata queues every visible movie for another TMDB lookup.
+func (s *Store) ResetMetadata(ctx context.Context) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE media SET tmdb_checked_at=0 WHERE missing=0`)
 	return err
 }
 

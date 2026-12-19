@@ -128,6 +128,22 @@ export interface LibraryItem {
   prepared: string[] | null;
   audioOptions: AudioInfo[] | null;
   subOptions: SubInfo[] | null;
+  tmdb?: TmdbMetadata;
+}
+
+export interface TmdbMetadata {
+  tmdbId: number;
+  title?: string;
+  overview?: string;
+  tagline?: string;
+  posterPath?: string;
+  backdropPath?: string;
+  releaseDate?: string;
+  rating?: number;
+  votes?: number;
+  runtime?: number;
+  imdbId?: string;
+  genres?: string[];
 }
 
 export interface ShareLink {
