@@ -6,6 +6,7 @@
   import Icon from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
   import Player from '../components/Player.svelte';
+  import PickerModal from '../components/picker/PickerModal.svelte';
   import { call } from '../lib/call.svelte';
   import { avatarColor, initial } from '../lib/format';
   import { members } from '../lib/people.svelte';
@@ -53,6 +54,11 @@
       <span class="title">{room.state.title || 'Nothing yet'}</span>
     </div>
     <div class="pill {pill.cls}" role="status"><span class="dot"></span>{pill.text}</div>
+    {#if room.picker && room.pickerHidden}
+      <button class="btn slot" onclick={() => (room.pickerHidden = false)}><Icon name="dice" size={16} />Slot machine</button>
+    {:else if room.isAdmin && !room.picker}
+      <button class="btn" onclick={() => (room.pickerSetup = true)} title="Everyone takes a turn at the reels"><Icon name="dice" size={16} />Pick a movie</button>
+    {/if}
     {#if room.isAdmin}
       <a href="/admin/links" use:link class="btn btn-primary"><Icon name="link" size={16} stroke={2.2} />Invite</a>
       <a href="/admin/library" use:link class="icon-btn" aria-label="Library and admin" title="Library and admin"><Icon name="grid" /></a>
@@ -92,6 +98,10 @@
   </div>
 </div>
 
+{#if (room.picker && !room.pickerHidden) || (room.pickerSetup && !room.picker)}
+  <PickerModal />
+{/if}
+
 <style>
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
   .divider { height: 24px; width: 1px; background: var(--raised); }
@@ -110,6 +120,7 @@
     flex: 1 1 380px; max-width: 100%; display: flex; flex-direction: column; border-radius: var(--radius-lg);
     background: var(--surface); overflow: hidden; height: calc(100vh - 106px); min-height: 480px; position: sticky; top: 16px;
   }
+  .slot { border-color: var(--red); color: var(--red-text); }
   .signout { border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 8px 4px; }
   .signout:hover { color: var(--text); }
   .tabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }

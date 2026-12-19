@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 
 	"watchparty/internal/delivery"
+	"watchparty/internal/picker"
 	"watchparty/internal/store"
 )
 
@@ -26,6 +27,12 @@ type inMsg struct {
 	AudioIdx *int           `json:"audioIdx"`
 	SubKey   *string        `json:"subKey"`
 	DriftMs  int            `json:"driftMs"`
+
+	// Movie picker ("picker" messages).
+	Action string         `json:"action"`
+	Picker *picker.Config `json:"picker"`
+	Reel   int            `json:"reel"`
+	Held   bool           `json:"held"`
 }
 
 // Client is one browser tab. Fields other than send/conn are owned by the room goroutine.

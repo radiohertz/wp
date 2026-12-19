@@ -1,6 +1,6 @@
 import { api } from './api';
 import { detectCaps } from './caps';
-import type { ChatMessage, ClientMsg, Me, Person, Playback, ServerMsg, Settings, Source } from './messages';
+import type { ChatMessage, ClientMsg, Me, Person, PickerConfig, PickerState, Playback, ServerMsg, Settings, Source } from './messages';
 import { ClockSync } from './sync/engine';
 import { toast } from './toast.svelte';
 import { Socket } from './ws';
@@ -20,6 +20,12 @@ export class RoomStore {
   typing = $state<Record<number, { name: string; until: number }>>({});
   kicked = $state<string | null>(null);
   libraryVersion = $state(0);
+  /** The movie slot machine, when a game is running. */
+  picker = $state<PickerState | null>(null);
+  /** This tab closed the picker overlay (the game goes on). */
+  pickerHidden = $state(false);
+  /** The host has the setup screen open. */
+  pickerSetup = $state(false);
 
   readonly clock = new ClockSync();
   private socket: Socket | null = null;
@@ -72,10 +78,14 @@ export class RoomStore {
   private onMessage(m: ServerMsg) {
     switch (m.t) {
       case 'hello':
-        this.me = m.you;
+        this.me = { ...this.me, ...m.you }; // keep flags from /api/me (calls, tmdb)
         this.state = m.state;
         this.settings = m.settings;
         this.people = m.people;
+        this.setPicker(m.picker ?? null);
+        break;
+      case 'picker':
+        this.setPicker(m.picker);
         break;
       case 'state':
         if (m.state.seq >= this.state.seq || m.state.mediaId !== this.state.mediaId) this.state = m.state;
@@ -116,6 +126,13 @@ export class RoomStore {
     }
   }
 
+  private setPicker(p: PickerState | null) {
+    // A new game (or a new phase) brings the overlay back for everyone.
+    if (p && (!this.picker || p.game.phase !== this.picker.game.phase)) this.pickerHidden = false;
+    if (p) this.pickerSetup = false;
+    this.picker = p;
+  }
+
   async loadHistory() {
     const before = this.messages[0]?.id ?? 0;
     const res = await api.get<{ messages: ChatMessage[] }>(`/api/chat?before=${before}`).catch(() => null);
@@ -143,6 +160,15 @@ export class RoomStore {
   }
   chooseSubs(subKey: string) {
     this.guard() && this.send({ t: 'subs', subKey });
+  }
+  pickerStart(config: PickerConfig) {
+    this.send({ t: 'picker', action: 'start', picker: config });
+  }
+  pickerHold(reel: 0 | 1, held: boolean) {
+    this.send({ t: 'picker', action: 'hold', reel, held });
+  }
+  pickerDo(action: 'spin' | 'lock' | 'skip' | 'final' | 'cancel' | 'play' | 'close') {
+    this.send({ t: 'picker', action });
   }
   chat(body: string) {
     this.send({ t: 'chat', body });

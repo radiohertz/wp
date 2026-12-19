@@ -48,6 +48,9 @@ type Metadata struct {
 	Runtime      int      `json:"runtime,omitempty"` // minutes
 	IMDBID       string   `json:"imdbId,omitempty"`
 	Genres       []string `json:"genres,omitempty"`
+	Christmas    bool     `json:"christmas,omitempty"` // tagged with TMDB's christmas keyword
+	Directors    []string `json:"directors,omitempty"`
+	Cast         []string `json:"cast,omitempty"` // top billed
 }
 
 // MetadataCandidate is a library row that has not been looked up yet.

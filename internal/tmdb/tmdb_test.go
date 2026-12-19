@@ -137,3 +137,59 @@ func TestImage(t *testing.T) {
 		t.Fatal("expected invalid size to be rejected")
 	}
 }
+
+func TestListsGenresAndCredits(t *testing.T) {
+	genreCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/popular":
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
+				{"id": 1, "title": "Ok", "genre_ids": []int{35}},
+				{"id": 2, "title": "Nope", "adult": true},
+			}})
+		case "/discover/movie":
+			if r.URL.Query().Get("with_keywords") != "207317" {
+				t.Errorf("christmas keyword: %v", r.URL.Query())
+			}
+			json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"id": 771, "title": "Home Alone"}}})
+		case "/genre/movie/list":
+			genreCalls++
+			json.NewEncoder(w).Encode(map[string]any{"genres": []map[string]any{{"id": 35, "name": "Comedy"}}})
+		case "/movie/771":
+			if r.URL.Query().Get("append_to_response") != "keywords,credits" {
+				t.Errorf("details should append keywords and credits")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"id": 771, "title": "Home Alone",
+				"keywords": map[string]any{"keywords": []map[string]any{{"id": 207317, "name": "christmas"}}},
+				"credits": map[string]any{
+					"cast": []map[string]any{{"name": "Macaulay Culkin", "order": 0}, {"name": "Joe Pesci", "order": 1}},
+					"crew": []map[string]any{{"name": "Chris Columbus", "job": "Director"}, {"name": "John Hughes", "job": "Writer"}},
+				}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New("k", "", "")
+	c.baseURL, c.http = srv.URL, srv.Client()
+	ctx := context.Background()
+
+	list, err := c.MovieList(ctx, "popular", 1)
+	if err != nil || len(list) != 1 || list[0].Title != "Ok" {
+		t.Fatalf("list %v %v", list, err)
+	}
+	if _, err := c.MovieList(ctx, "bogus", 1); err == nil {
+		t.Fatal("unknown list accepted")
+	}
+	if x, err := c.ChristmasMovies(ctx, 1); err != nil || len(x) != 1 {
+		t.Fatalf("christmas %v %v", x, err)
+	}
+	c.GenreNames(ctx)
+	if g, _ := c.GenreNames(ctx); g[35] != "Comedy" || genreCalls != 1 {
+		t.Fatalf("genres %v calls=%d", g, genreCalls)
+	}
+	m, err := c.Details(ctx, 771)
+	if err != nil || !m.IsChristmas() || m.Directors()[0] != "Chris Columbus" || len(m.TopCast(1)) != 1 {
+		t.Fatalf("details %+v %v", m, err)
+	}
+}

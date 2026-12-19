@@ -16,6 +16,7 @@ import (
 	"watchparty/internal/auth"
 	"watchparty/internal/config"
 	"watchparty/internal/library"
+	"watchparty/internal/picker"
 	"watchparty/internal/room"
 	"watchparty/internal/rtc"
 	"watchparty/internal/store"
@@ -93,6 +94,12 @@ func run(log *slog.Logger) error {
 		sc.OnChange = rm.OnLibraryChange
 		log.Info("tmdb metadata disabled (set WP_TMDB_API_KEY or WP_TMDB_READ_TOKEN to enable)")
 	}
+
+	pool := &picker.Pool{Lib: st}
+	if tmc != nil {
+		pool.TMDB = tmc
+	}
+	rm.PickerPool = pool.Build
 
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {

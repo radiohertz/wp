@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"watchparty/internal/delivery"
+	"watchparty/internal/picker"
 	"watchparty/internal/store"
 	"watchparty/internal/transcode"
 )
@@ -50,6 +51,10 @@ type Room struct {
 
 	burst         *burst        // play/pause/seek commands not yet announced
 	announceDelay time.Duration // quiet time before a burst is announced
+
+	// PickerPool builds the movie slot machine's candidates (optional).
+	PickerPool PoolFunc
+	picker     pickerState
 }
 
 // rejoinGrace hides "left"/"joined" lines for reloads and brief disconnects.
@@ -590,6 +595,8 @@ func (r *Room) handle(c *Client, in *inMsg) {
 		r.peopleDirty = true
 	case "chat":
 		r.chat(c, in)
+	case "picker":
+		r.handlePicker(c, in)
 	case "typing":
 		for o := range r.clients {
 			if o.sess.ID != c.sess.ID {
@@ -600,10 +607,17 @@ func (r *Room) handle(c *Client, in *inMsg) {
 }
 
 func (r *Room) load(c *Client, id int64, audio *int, sub *string) {
+	if e := r.loadAs(c.sess.DisplayName, id, audio, sub); e != "" {
+		c.enqueue(msg("error", map[string]any{"error": e}))
+	}
+}
+
+// loadAs starts a movie for everyone on behalf of by. It returns an error
+// message for the person who asked, or "".
+func (r *Room) loadAs(by string, id int64, audio *int, sub *string) string {
 	m, err := r.st.MediaByID(context.Background(), id)
 	if err != nil || m.Missing {
-		c.enqueue(msg("error", map[string]any{"error": "That movie isn't available."}))
-		return
+		return "That movie isn't available."
 	}
 	r.media = m
 	r.burst = nil
@@ -622,7 +636,8 @@ func (r *Room) load(c *Client, id int64, audio *int, sub *string) {
 		r.sendSource(o)
 	}
 	r.changed()
-	r.system(fmt.Sprintf("%s started %s", c.sess.DisplayName, displayTitle(m)))
+	r.system(fmt.Sprintf("%s started %s", by, displayTitle(m)))
+	return ""
 }
 
 func subKey(t store.Track) string { return t.Kind + "-" + strconv.Itoa(t.Idx) }
@@ -772,6 +787,7 @@ func (r *Room) join(c *Client) {
 			"serverNow": nowMs(),
 			"settings":  r.settings,
 			"people":    r.people(),
+			"picker":    r.pickerView(),
 		}))
 		c.src = r.computeSource(c)
 		c.enqueue(msg("source", map[string]any{"source": c.src}))
@@ -780,6 +796,11 @@ func (r *Room) join(c *Client) {
 		}
 		delete(r.away, c.sess.ID)
 		r.peopleDirty = true
+		if g := r.picker.game; g != nil && first {
+			if g.Join(picker.Player{SessionID: c.sess.ID, Name: c.sess.DisplayName}) {
+				r.broadcastPicker()
+			}
+		}
 	})
 }
 
@@ -793,6 +814,11 @@ func (r *Room) leave(c *Client) {
 		for o := range r.clients {
 			if o.sess.ID == c.sess.ID {
 				still = true
+			}
+		}
+		if !still {
+			if g := r.picker.game; g != nil {
+				g.SetPresent(c.sess.ID, false)
 			}
 		}
 		if !still && !c.kicked {

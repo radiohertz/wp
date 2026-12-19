@@ -70,6 +70,8 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("GET /api/chat", sess(h(s.chatHistory)))
 	mux.Handle("GET /api/rtc/token", sess(h(s.rtcToken)))
 	mux.Handle("GET /ws", sess(h(s.ws)))
+	mux.Handle("GET /api/picker/details", sess(h(s.pickerDetails)))
+	mux.Handle("GET /tmdb/img/{size}/{file}", sess(h(s.tmdbImage)))
 
 	mux.Handle("POST /api/admin/rescan", admin(h(s.rescan)))
 	mux.Handle("GET /api/admin/links", admin(h(s.listLinks)))
@@ -160,7 +162,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"sessionId": se.ID, "name": se.DisplayName, "role": se.Role,
-		"calls": s.LK != nil,
+		"calls": s.LK != nil, "tmdb": s.TMDB.Enabled(),
 	})
 }
 

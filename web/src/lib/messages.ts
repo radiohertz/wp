@@ -63,7 +63,7 @@ export interface ChatMessage {
   at: number;
 }
 
-export interface Me { sessionId: number; name: string; role: 'admin' | 'guest'; calls?: boolean }
+export interface Me { sessionId: number; name: string; role: 'admin' | 'guest'; calls?: boolean; tmdb?: boolean }
 
 export interface Caps {
   mkv: boolean;
@@ -75,7 +75,7 @@ export interface Caps {
 }
 
 export type ServerMsg =
-  | { t: 'hello'; you: Me; state: Playback; serverNow: number; settings: Settings; people: Person[] }
+  | { t: 'hello'; you: Me; state: Playback; serverNow: number; settings: Settings; people: Person[]; picker: PickerState | null }
   | { t: 'state'; state: Playback; serverNow: number }
   | { t: 'source'; source: Source }
   | { t: 'people'; people: Person[] }
@@ -84,6 +84,7 @@ export type ServerMsg =
   | { t: 'settings'; settings: Settings }
   | { t: 'pong'; c0: number; s: number }
   | { t: 'library' }
+  | { t: 'picker'; picker: PickerState | null; serverNow: number }
   | { t: 'kicked'; reason: string }
   | { t: 'error'; error: string };
 
@@ -99,7 +100,89 @@ export type ClientMsg =
   | { t: 'buffering'; waiting: boolean }
   | { t: 'report'; driftMs: number }
   | { t: 'chat'; body: string }
-  | { t: 'typing' };
+  | { t: 'typing' }
+  | { t: 'picker'; action: 'start'; picker: PickerConfig }
+  | { t: 'picker'; action: 'hold'; reel: 0 | 1; held: boolean }
+  | { t: 'picker'; action: 'spin' | 'lock' | 'skip' | 'final' | 'cancel' | 'play' | 'close' };
+
+// Movie slot machine. Keep in step with internal/picker (Go).
+export type PickerList = 'trending' | 'popular' | 'top_rated' | 'now_playing' | 'upcoming';
+export type ChristmasMode = 'off' | 'reel' | 'only';
+
+export interface PickerConfig {
+  source: 'library' | 'tmdb';
+  list?: PickerList;
+  christmas: ChristmasMode;
+  respins: number;
+  turnSecs: 0 | 30 | 60;
+  lateJoiners: boolean;
+  order: number[];
+}
+
+export interface Candidate {
+  key: string;
+  mediaId?: number;
+  tmdbId?: number;
+  title: string;
+  year?: number;
+  runtime?: number;
+  rating?: number;
+  genres: string[];
+  christmas?: boolean;
+  poster?: string;
+}
+
+export interface PickerPlayer { sessionId: number; name: string; present: boolean }
+export interface Finalist { player: { sessionId: number; name: string }; movie: Candidate }
+
+export interface PickerGame {
+  config: PickerConfig;
+  host: { sessionId: number; name: string };
+  phase: 'turns' | 'final' | 'done';
+  players: PickerPlayer[];
+  turn: number; // -1 when it's nobody's turn
+  turnSeq: number;
+  deadline?: number;
+  genres: string[];
+  decades: string[];
+  strip: Candidate[];
+  poolSize: number;
+  reels: {
+    genre?: string;
+    decade?: string;
+    movie?: Candidate;
+    held: [boolean, boolean];
+    spins: number;
+    spinsLeft: number;
+    spinSeq: number;
+    spinAt?: number;
+  };
+  finalists: Finalist[];
+  winner: number; // -1 until picked
+  finalSeq: number;
+  finalAt?: number;
+}
+
+export interface PickerState { game: PickerGame; autoplay: boolean }
+
+export interface PickerDetails {
+  key: string;
+  mediaId?: number;
+  title: string;
+  year?: number;
+  tagline?: string;
+  overview?: string;
+  rating?: number;
+  votes?: number;
+  runtime?: number;
+  genres: string[];
+  directors: string[];
+  cast: string[];
+  poster?: string;
+  backdrop?: string;
+  audio: string[];
+  subtitles: string[];
+}
 
 // Library (GET /api/library)
 export interface Track { kind: string; idx: number; codec: string; channels?: number; lang: string; title: string; default: boolean }

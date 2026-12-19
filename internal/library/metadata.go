@@ -129,5 +129,8 @@ func metadataFrom(m *tmdb.Movie) *store.Metadata {
 		Runtime:      m.Runtime,
 		IMDBID:       m.IMDBID,
 		Genres:       genres,
+		Christmas:    m.IsChristmas(),
+		Directors:    m.Directors(),
+		Cast:         m.TopCast(4),
 	}
 }

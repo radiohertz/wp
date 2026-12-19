@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,6 +35,9 @@ type Client struct {
 	baseURL   string
 	imageBase string
 	http      *http.Client
+
+	genreMu sync.Mutex
+	genres  map[int]string // movie genre names by id, fetched once
 }
 
 func New(apiKey, readToken, language string) *Client {
@@ -80,6 +84,64 @@ type Movie struct {
 	Runtime      int     `json:"runtime"`
 	IMDBID       string  `json:"imdb_id"`
 	Genres       []Genre `json:"genres"`
+
+	// Filled by append_to_response on the details call.
+	Keywords struct {
+		Keywords []Keyword `json:"keywords"`
+	} `json:"keywords"`
+	Credits struct {
+		Cast []struct {
+			Name  string `json:"name"`
+			Order int    `json:"order"`
+		} `json:"cast"`
+		Crew []struct {
+			Name string `json:"name"`
+			Job  string `json:"job"`
+		} `json:"crew"`
+	} `json:"credits"`
+}
+
+type Keyword struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// ChristmasKeywordID is TMDB's "christmas" keyword.
+const ChristmasKeywordID = 207317
+
+// IsChristmas reports whether TMDB tags the movie with the christmas keyword.
+func (m *Movie) IsChristmas() bool {
+	for _, k := range m.Keywords.Keywords {
+		if k.ID == ChristmasKeywordID || strings.EqualFold(k.Name, "christmas") {
+			return true
+		}
+	}
+	return false
+}
+
+// Directors lists the people credited as director.
+func (m *Movie) Directors() []string {
+	var out []string
+	for _, c := range m.Credits.Crew {
+		if c.Job == "Director" && c.Name != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// TopCast lists the first n billed actors.
+func (m *Movie) TopCast(n int) []string {
+	var out []string
+	for _, c := range m.Credits.Cast {
+		if len(out) == n {
+			break
+		}
+		if c.Name != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
 }
 
 type Genre struct {
@@ -136,10 +198,102 @@ func (c *Client) search(ctx context.Context, title string, year int) ([]SearchRe
 
 func (c *Client) details(ctx context.Context, id int64) (*Movie, error) {
 	var out Movie
-	if err := c.get(ctx, "/movie/"+strconv.FormatInt(id, 10), nil, &out); err != nil {
+	q := url.Values{}
+	q.Set("append_to_response", "keywords,credits")
+	if err := c.get(ctx, "/movie/"+strconv.FormatInt(id, 10), q, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// Details fetches one movie with keywords and credits.
+func (c *Client) Details(ctx context.Context, id int64) (*Movie, error) {
+	return c.details(ctx, id)
+}
+
+// ListMovie is one entry of a TMDB movie list or discover result.
+type ListMovie struct {
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	ReleaseDate string  `json:"release_date"`
+	Overview    string  `json:"overview"`
+	PosterPath  string  `json:"poster_path"`
+	Backdrop    string  `json:"backdrop_path"`
+	VoteAverage float64 `json:"vote_average"`
+	VoteCount   int     `json:"vote_count"`
+	GenreIDs    []int   `json:"genre_ids"`
+	Adult       bool    `json:"adult"`
+}
+
+// Year is the release year, or 0 when unknown.
+func (m ListMovie) Year() int { return releaseYear(m.ReleaseDate) }
+
+// Lists are the TMDB movie lists the picker can spin through.
+var Lists = map[string]string{
+	"trending":    "/trending/movie/week",
+	"popular":     "/movie/popular",
+	"top_rated":   "/movie/top_rated",
+	"now_playing": "/movie/now_playing",
+	"upcoming":    "/movie/upcoming",
+}
+
+// MovieList returns one page (1-based) of a list named in Lists.
+func (c *Client) MovieList(ctx context.Context, list string, page int) ([]ListMovie, error) {
+	path, ok := Lists[list]
+	if !ok {
+		return nil, fmt.Errorf("tmdb: unknown list %q", list)
+	}
+	q := url.Values{}
+	q.Set("page", strconv.Itoa(page))
+	return c.listPage(ctx, path, q)
+}
+
+// ChristmasMovies returns one page of popular movies tagged christmas.
+func (c *Client) ChristmasMovies(ctx context.Context, page int) ([]ListMovie, error) {
+	q := url.Values{}
+	q.Set("with_keywords", strconv.Itoa(ChristmasKeywordID))
+	q.Set("sort_by", "popularity.desc")
+	q.Set("include_adult", "false")
+	q.Set("vote_count.gte", "50")
+	q.Set("page", strconv.Itoa(page))
+	return c.listPage(ctx, "/discover/movie", q)
+}
+
+func (c *Client) listPage(ctx context.Context, path string, q url.Values) ([]ListMovie, error) {
+	var out struct {
+		Results []ListMovie `json:"results"`
+	}
+	if err := c.get(ctx, path, q, &out); err != nil {
+		return nil, err
+	}
+	res := out.Results[:0]
+	for _, m := range out.Results {
+		if !m.Adult && m.Title != "" {
+			res = append(res, m)
+		}
+	}
+	return res, nil
+}
+
+// GenreNames maps TMDB movie genre ids to names. It is fetched once.
+func (c *Client) GenreNames(ctx context.Context) (map[int]string, error) {
+	c.genreMu.Lock()
+	defer c.genreMu.Unlock()
+	if c.genres != nil {
+		return c.genres, nil
+	}
+	var out struct {
+		Genres []Genre `json:"genres"`
+	}
+	if err := c.get(ctx, "/genre/movie/list", nil, &out); err != nil {
+		return nil, err
+	}
+	m := make(map[int]string, len(out.Genres))
+	for _, g := range out.Genres {
+		m[g.ID] = g.Name
+	}
+	c.genres = m
+	return m, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
